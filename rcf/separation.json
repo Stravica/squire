@@ -1,0 +1,5 @@
+{
+  "classes": {
+    "release": ["installer/Squire.app/Contents/Info.plist", "core/update-app/Info.plist"]
+  }
+}
