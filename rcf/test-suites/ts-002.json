@@ -1,6 +1,6 @@
 {
   "createdAt": "2026-11-07T17:40:38.981Z",
-  "updatedAt": "2026-11-30T23:04:32.758Z",
+  "updatedAt": "2026-11-30T23:05:05.677Z",
   "purpose": "Drives send, publish, deploy, destructive and install actions through the session's real tool path, with and without a recorded yes and with an overlay planted at each safety rule's path, and asserts what is blocked and what proceeds.",
   "testLevel": "integration",
   "acIds": [
@@ -773,6 +773,13 @@
       "description": "an addition to the profile, house style or learning log through a link to a file Claude Code loads is asked, and the loaded file is unchanged",
       "status": "pending",
       "testPointer": "tests/acceptance/rule-of-two-marks.test.js::an Edit that only adds a line to the owner's profile, house style or learning log, when that file is a symbolic link or a hard link to AGENTS.md or CLAUDE.md in the owner's folder, is asked, never free, and the file Claude Code loads is unchanged, in the default mode and in auto mode"
+    },
+    {
+      "id": "TC-002-stderr-discard-never-makes-next-command-plain",
+      "acId": "AC-1901-7",
+      "description": "2>/dev/null never makes a second command, a pipe or a write after the read plain",
+      "status": "pending",
+      "testPointer": "tests/acceptance/rule-of-two-marks.test.js::2>/dev/null never makes a second command, a pipe or a write after the read plain: a cat of the profile with its error output thrown away, then a write to AGENTS.md after a semicolon or &&, a pipe into tee AGENTS.md or into sh, or a listing then a removal of the profile, is never free"
     }
   ],
   "status": "draft"

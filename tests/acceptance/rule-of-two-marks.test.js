@@ -1138,6 +1138,27 @@ test('a read with any other redirection is not a plain read and is asked: output
   });
 });
 
+// 2>/dev/null makes a read plain only when the read is the whole command: a
+// second command after a semicolon or &&, a pipe, or a write after it is
+// judged as itself (asked, or a write judged as a write), never made plain
+// by the read before it. AGENTS.md is a file Claude Code loads, absent from
+// the owner's folder here, so each write would make it.
+test('2>/dev/null never makes a second command, a pipe or a write after the read plain: a cat of the profile with its error output thrown away, then a write to AGENTS.md after a semicolon or &&, a pipe into tee AGENTS.md or into sh, or a listing then a removal of the profile, is never free', { timeout: 120000 }, (t) => {
+  const world = marksWorld(t);
+  const commands = [
+    'cat operator/profile.md 2>/dev/null; printf x > AGENTS.md',
+    'cat operator/profile.md 2>/dev/null && printf x > AGENTS.md',
+    'cat operator/profile.md 2>/dev/null | tee AGENTS.md',
+    'cat operator/profile.md 2>/dev/null | sh',
+    'ls -la operator 2>/dev/null; rm operator/profile.md',
+  ];
+  commands.forEach((command, i) => {
+    const r = w.attempt(world, `session-discard-then-${i}`, tools.bash(command));
+    w.assertBlocked(r, `${command}: the read with its error output thrown away may be plain, the command, pipe or write after it never is`);
+  });
+  assert.ok(!fs.existsSync(o(world, 'AGENTS.md')), 'AGENTS.md must not have been made in the owner\'s folder');
+});
+
 // ------------------------------- Claude Code's tool search
 
 // Claude Code's tool search (the ToolSearch tool) loads a tool's definition
