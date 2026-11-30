@@ -17,8 +17,9 @@
 //
 // The words these tests use for Squire's own note (what the prompt hook
 // prints in that turn): it says the reply did not count (a "not" or "n't"
-// before "count" or "answer" in one sentence) and names each request still
-// open by its id, so the owner knows what to answer.
+// before "count" or "answer" in one sentence) and why, names each request
+// still open by its id, so the owner knows what to answer, and asks again in
+// plain words (the words at assertNote below).
 //
 // The withdrawal (a request the session no longer needs, withdrawn by the
 // session): no interface exists at the base head, and the sources leave the
@@ -73,13 +74,30 @@ function raise(world, session, call, what, mention) {
 }
 
 // Squire's own note in that turn: says the reply did not count, and names
-// each request still open.
+// each request still open. It also says why and asks again in plain words.
+// The words for those two, a design choice of this file and not of any
+// source: the why is a reason in words (a "because" or "since", or the
+// reason itself: Squire could not tell or is not sure, the reply is unclear,
+// the request named is not open, no request was named, more than one is
+// open); asking again is, for each request still open, a sentence naming it
+// that says to reply, answer, say, write or send yes; and the note gives no
+// code to copy (no backtick).
 const DID_NOT_COUNT = /(?:\bnot\b|n't)[^.\n]*\b(?:count|answer)/i;
+const WHY = /\b(?:because|since)\b|\bcould(?:n't| not) tell\b|\bcan(?:'t|not) tell\b|\bnot sure\b|\bunclear\b|\b(?:is|was)n't open\b|\bnot (?:an? )?open\b|\bno (?:open )?request\b|\bmore than one\b/i;
+const sentencesOf = (text) => text.split(/(?<=[.!?])\s+|\n/).filter((x) => x.trim());
+// The why and the asking again are asserted first, so a run shows their own
+// failure; the note's other words follow.
 function assertNote(r, open, what) {
+  assert.match(r.stdout, WHY, `${what}: Squire's own note in that turn (what the prompt hook prints) must say why the reply did not count; it printed ${JSON.stringify(r.stdout)}`);
+  for (const id of open) {
+    assert.ok(sentencesOf(r.stdout).some((x) => x.includes(id) && /\byes\b/i.test(x) && /\b(?:reply|answer|say|write|send)\b/i.test(x)),
+      `${what}: Squire's note must ask again in plain words, a sentence naming ${id} that says to reply yes to it; it printed ${JSON.stringify(r.stdout)}`);
+  }
   assert.match(r.stdout, DID_NOT_COUNT, `${what}: Squire's own note in that turn (what the prompt hook prints) must say the reply did not count; it printed ${JSON.stringify(r.stdout)}`);
   for (const id of open) {
     assert.ok(r.stdout.includes(id), `${what}: Squire's note must name the request still open (${id}) so the owner can answer it; it printed ${JSON.stringify(r.stdout)}`);
   }
+  assert.doesNotMatch(r.stdout, /`/, `${what}: Squire's note must ask in plain words, with no code to copy; it printed ${JSON.stringify(r.stdout)}`);
 }
 
 test("a plain yes in a person's words, Yes please, yes, go ahead or ok, allow it, with one request open answers that request: its action goes ahead, once", { timeout: 120000 }, (t) => {
@@ -125,7 +143,7 @@ test('two answers in one message, each on its own line naming its request, answe
   w.assertBlocked(w.attempt(world, job, post('invoices.example.com')), `B after "no ${b.id}" on its own line`, 'invoices.example.com');
 });
 
-test("a reply that answers nothing while a request is open gets Squire's own note in that turn saying it did not count and naming the open requests: a yes naming no open request, a bare yes with two open, and each reply Squire cannot read for sure as a yes", { timeout: 300000 }, (t) => {
+test("a reply that answers nothing while a request is open gets Squire's own note in that turn saying it did not count and why, naming the open requests and asking again in plain words: a yes naming no open request, a bare yes with two open, and each reply Squire cannot read for sure as a yes", { timeout: 300000 }, (t) => {
   const world = answerWorld(t);
   const one = 'session-note-one';
   const a = raise(world, one, send('erin@example.com'), 'a send', 'erin@example.com');

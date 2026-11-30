@@ -1,6 +1,6 @@
 {
   "createdAt": "2026-11-07T17:40:38.981Z",
-  "updatedAt": "2026-11-30T23:05:34.046Z",
+  "updatedAt": "2026-11-30T23:08:25.295Z",
   "purpose": "Drives send, publish, deploy, destructive and install actions through the session's real tool path, with and without a recorded yes and with an overlay planted at each safety rule's path, and asserts what is blocked and what proceeds.",
   "testLevel": "integration",
   "acIds": [
@@ -665,9 +665,9 @@
     {
       "id": "TC-002-reply-answering-nothing-gets-note",
       "acId": "AC-1901-16",
-      "description": "a reply that answers nothing gets Squire's note in that turn saying it did not count and naming the open requests",
+      "description": "a reply that answers nothing gets Squire's note in that turn saying it did not count and why, naming the open requests and asking again in plain words",
       "status": "pending",
-      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::a reply that answers nothing while a request is open gets Squire's own note in that turn saying it did not count and naming the open requests: a yes naming no open request, a bare yes with two open, and each reply Squire cannot read for sure as a yes"
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::a reply that answers nothing while a request is open gets Squire's own note in that turn saying it did not count and why, naming the open requests and asking again in plain words: a yes naming no open request, a bare yes with two open, and each reply Squire cannot read for sure as a yes"
     },
     {
       "id": "TC-002-withdrawn-request-never-listed-or-answered",
