@@ -15,7 +15,11 @@
 # /dev/null, each call bounded; the PATH the app is opened with is never
 # read. Nothing is written before the one yes. set-up.json in the Squire home
 # records each step once its end state is seen; set-up.lock there keeps set-up
-# to one at a time for as long as this process lives.
+# to one at a time. The process Finder launches hands set-up to a process of
+# its own, this executable again (--holder) in a session of its own, and ends
+# once that holder has set-up.lock; the holder keeps it for as long as it
+# lives, so Squire opened again while set-up runs is a fresh launch that finds
+# the lock held and says so.
 
 emulate -R zsh
 setopt extended_glob
@@ -38,7 +42,7 @@ typeset -g SQ_ROOT= SQ_BAD_ROOT= SQ_PATH= SQ_USER= SQ_UMASK=022 SQ_TMP= SQ_ERR=/
 typeset -g SQ_APP_CORE= SQ_HOME= SQ_RECORD= SQ_LEDGER= SQ_LOCK_FD= SQ_CLAUDE= SQ_PLAN= SQ_PLAN_WORD=
 typeset -g SQ_REC=none SQ_RELEASE= SQ_DECLARED= SQ_NAME= SQ_PERSONALITY=
 typeset -g SQ_HAS_RELEASE= SQ_HAS_NAME= SQ_HAS_PERSONALITY=
-typeset -g SQ_PROGRESS_PID= SQ_PROGRESS_TEXT= SQ_NOW= SQ_TAKE_AT=
+typeset -g SQ_PROGRESS_PID= SQ_PROGRESS_TEXT= SQ_NOW= SQ_TAKE_AT= SQ_HANDED= SQ_LAUNCHER=
 typeset -ga SQ_DONE SQ_ADDED_PATH SQ_ADDED_MADE SQ_ADDED_SAVED SQ_EXTRA SQ_LISTED
 
 # --------------------------------------------------------------- the seams
@@ -75,6 +79,14 @@ sq_bounded() {
     if [[ -n $SQ_TAKE_AT ]] && (( EPOCHREALTIME >= SQ_TAKE_AT )); then
       SQ_TAKE_AT=
       sq_progress_close
+    fi
+    # The holder before it has set-up's lock: the process Finder launched,
+    # gone before the hand-over (killed), ends it too, so no set-up goes on
+    # that nothing can reach.
+    if [[ -n $SQ_LAUNCHER && -z $SQ_LOCK_FD ]] && ! kill -0 $SQ_LAUNCHER 2>/dev/null; then
+      sq_kill_tree $pid
+      wait $pid 2>/dev/null
+      exit 1
     fi
     if (( EPOCHREALTIME >= end )); then
       sq_kill_tree $pid
@@ -499,6 +511,11 @@ sq_lock() {
   if ! zsystem flock -t 0 -f SQ_LOCK_FD $lock 2>/dev/null; then
     sq_running
     return 1
+  fi
+  # The holder has the lock: the process Finder launched may end now.
+  if [[ -n $SQ_HANDED ]]; then
+    { : >|$SQ_HANDED } 2>/dev/null
+    SQ_HANDED=
   fi
 }
 
@@ -1092,11 +1109,40 @@ sq_apple_silicon() {
 # it downloads, builds and runs is Apple silicon's. Returns 1 when it did not
 # run itself again; otherwise REPLY is the status of the run as Apple silicon.
 sq_native() {
-  [[ ${1-} == --apple-silicon ]] && return 1
+  [[ ${1-} == (--apple-silicon|--holder) ]] && return 1
   [[ -x $SQ_ROOT/usr/bin/arch && -x $SQ_ROOT/bin/zsh ]] || return 1
   sq_reading 10 $SQ_ROOT/usr/sbin/sysctl -n sysctl.proc_translated && [[ $REPLY == 1 ]] || return 1
   sq_apple_silicon || return 1
   $SQ_ROOT/usr/bin/arch -arm64 $SQ_ROOT/bin/zsh -f $SQ_SELF --apple-silicon
+  REPLY=$?
+}
+
+# ----------------------------------------------------------- the hand-over
+
+# Set-up handed to a process of its own: this process, the one Finder
+# launched, starts the holder (this executable again, --holder) in a session
+# of its own, with the environment it reads and nothing else, and ends once
+# the holder has set-up's lock, or once the holder has ended. Only the holder
+# takes the lock, so the lock is never free between this process's end and
+# the holder's hold. REPLY is 0 once handed, else the holder's exit status.
+sq_hand_over() {
+  local handed=$SQ_TMP/handed pid
+  local -a env
+  env=($SQ_ROOT/usr/bin/env -i HOME=$HOME USER=$SQ_USER LOGNAME=$SQ_USER LANG=en_US.UTF-8 PATH=$SQ_PATH)
+  [[ -n ${TMPDIR-} ]] && env+=(TMPDIR=$TMPDIR)
+  [[ -n ${SQUIRE_HOME-} ]] && env+=(SQUIRE_HOME=$SQUIRE_HOME)
+  [[ -n $SQ_ROOT ]] && env+=(SQUIRE_SYSTEM_ROOT=$SQ_ROOT)
+  [[ ${SQUIRE_FIRST_MESSAGE_WAIT_SECONDS-} == <1-99999> ]] && env+=(SQUIRE_FIRST_MESSAGE_WAIT_SECONDS=$SQUIRE_FIRST_MESSAGE_WAIT_SECONDS)
+  $env $SQ_ROOT/usr/bin/perl -e 'use POSIX (); POSIX::setsid(); exec { $ARGV[0] } @ARGV; exit 127' \
+    $SQ_ROOT/bin/zsh -f $SQ_SELF --holder $handed </dev/null >/dev/null 2>/dev/null &
+  pid=$!
+  REPLY=0
+  while kill -0 $pid 2>/dev/null; do
+    [[ -e $handed ]] && return 0
+    zselect -t 2
+  done
+  [[ -e $handed ]] && return 0
+  wait $pid
   REPLY=$?
 }
 
@@ -1120,6 +1166,14 @@ sq_main() {
   if sq_native "$@"; then
     return $REPLY
   fi
+  if [[ ${1-} != --holder ]]; then
+    sq_hand_over
+    return $REPLY
+  fi
+  # The holder: the process that launched it is watched until the lock is
+  # taken, and told once it is.
+  [[ ${2-} == /* ]] && SQ_HANDED=$2
+  (( PPID > 1 )) && SQ_LAUNCHER=$PPID
   SQ_APP_CORE=${SQ_SELF:h:h}/Resources/core
   if [[ ! -r $SQ_APP_CORE/tools/set-up.py || ! -r $SQ_APP_CORE/tools/lay-down.py || ! -r $SQ_APP_CORE/lib/squire.py ]]; then
     sq_cannot "This copy of Squire is damaged: part of it is missing. Fetch Squire again, then open it."

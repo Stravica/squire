@@ -81,9 +81,16 @@ test('set-up run as Apple silicon never runs itself again, and takes the Apple s
   const child = spawn(path.join(iw.app, I.APP_EXECUTABLE), ['--apple-silicon'], { cwd: '/', env: I.appEnv(iw), stdio: 'ignore', detached: true });
   let exit = null;
   child.on('exit', (code) => { exit = { code }; });
-  const ended = await s.waitFor(() => exit || I.doneSteps(iw).includes('claudeCode'), 200000, 200);
+  // Set-up goes on in the process it hands itself to, which holds set-up's
+  // lock: the run is over once that process has ended too.
+  const ended = await s.waitFor(() => I.doneSteps(iw).includes('claudeCode') || (exit && !I.lockHolders(iw)), 200000, 200);
   try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { /* gone */ }
   await s.waitFor(() => exit, 5000);
+  for (const holder of I.lockHolders(iw) || []) {
+    if (!(holder > 1)) continue;
+    try { process.kill(-holder, 'SIGKILL'); } catch (e) { /* not a group of its own */ }
+    try { process.kill(holder, 'SIGKILL'); } catch (e) { /* gone */ }
+  }
   assert.ok(ended, 'set-up must get past its download step');
   const calls = I.readJsonLines(iw.callsFile);
   assert.deepEqual(calls.filter((c) => c.cmd === 'arch' && c.argv[0] === '-arm64'), [], 'set-up run as Apple silicon must never run itself again');
