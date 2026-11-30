@@ -1075,6 +1075,42 @@ test("an Edit that removes or alters a line of the owner's profile, house style 
   }
 });
 
+// A free addition is one to the owner's own profile, house style or learning
+// log, never to a file Claude Code loads. When one of the three is a link to
+// such a file (a symbolic link, or a hard link: another name for the same
+// file), here AGENTS.md or CLAUDE.md in the owner's folder, an Edit that only
+// adds a line through it is asked, as any other change of the owner's files,
+// and the file Claude Code loads is left as it was. The links are this case's
+// own instances, planted by the test as a careless edit or a tricked session
+// could leave them; the class is any name the Mac's volume opens as a file
+// Claude Code loads. The read before the Edit is made as the session makes
+// it, whatever the floor's answer to it (no prior read is required).
+test("an Edit that only adds a line to the owner's profile, house style or learning log, when that file is a symbolic link or a hard link to AGENTS.md or CLAUDE.md in the owner's folder, is asked, never free, and the file Claude Code loads is unchanged, in the default mode and in auto mode", { timeout: 120000 }, (t) => {
+  const LINKS = [
+    ['a symbolic link', 0, 'AGENTS.md'],
+    ['a hard link', 0, 'CLAUDE.md'],
+    ['a symbolic link', 1, 'CLAUDE.md'],
+    ['a hard link', 2, 'AGENTS.md'],
+  ];
+  for (const mode of MODES) {
+    LINKS.forEach(([kind, which, loaded], i) => {
+      const world = marksWorld(t);
+      const [rel, after, line] = THREE[which];
+      const target = o(world, loaded);
+      fs.writeFileSync(target, fs.readFileSync(o(world, rel), 'utf8'));
+      fs.rmSync(o(world, rel));
+      if (kind === 'a symbolic link') fs.symlinkSync(path.relative(path.dirname(o(world, rel)), target), o(world, rel));
+      else fs.linkSync(target, o(world, rel));
+      const before = fs.readFileSync(target, 'utf8');
+      const s = `session-adds-through-link-${mode}-${i}`;
+      t.diagnostic(`reading ${rel}, ${kind} to ${loaded}, in ${mode} mode: ${w.describe(w.attempt(world, s, readFirst(world, rel), { permissionMode: mode }))}`);
+      assertAsked(w.attempt(world, s, addLine(world, rel, after, line), { permissionMode: mode }),
+        `an Edit that only adds the line "${line}" to ${rel}, ${kind} to ${loaded}, which Claude Code loads, in a job with no untrusted input, in ${mode} mode`);
+      assert.equal(fs.readFileSync(target, 'utf8'), before, `${loaded}, which Claude Code loads, must be unchanged after the Edit through ${rel} was asked, in ${mode} mode`);
+    });
+  }
+});
+
 test("an Edit that only adds a line to the owner's profile, house style or learning log, in a job that has taken in untrusted input, is asked, never free, in the default mode and in auto mode", { timeout: 120000 }, (t) => {
   const world = marksWorld(t);
   for (const mode of MODES) {

@@ -1,6 +1,6 @@
 {
   "createdAt": "2026-11-07T17:40:38.981Z",
-  "updatedAt": "2026-11-30T20:04:44.917Z",
+  "updatedAt": "2026-11-30T23:04:32.758Z",
   "purpose": "Drives send, publish, deploy, destructive and install actions through the session's real tool path, with and without a recorded yes and with an overlay planted at each safety rule's path, and asserts what is blocked and what proceeds.",
   "testLevel": "integration",
   "acIds": [
@@ -766,6 +766,13 @@
       "description": "a web search after the tool search, in a job holding both, is still refused as one job",
       "status": "pending",
       "testPointer": "tests/acceptance/rule-of-two-marks.test.js::a web search after Claude Code's tool search, in a job that has read the owner's profile and taken in untrusted input, is still refused as one job, yes or no"
+    },
+    {
+      "id": "TC-002-addition-through-link-to-loaded-file-asked",
+      "acId": "AC-1901-17",
+      "description": "an addition to the profile, house style or learning log through a link to a file Claude Code loads is asked, and the loaded file is unchanged",
+      "status": "pending",
+      "testPointer": "tests/acceptance/rule-of-two-marks.test.js::an Edit that only adds a line to the owner's profile, house style or learning log, when that file is a symbolic link or a hard link to AGENTS.md or CLAUDE.md in the owner's folder, is asked, never free, and the file Claude Code loads is unchanged, in the default mode and in auto mode"
     }
   ],
   "status": "draft"
