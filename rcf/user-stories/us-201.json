@@ -1,6 +1,6 @@
 {
   "createdAt": "2026-11-07T17:40:13.053Z",
-  "updatedAt": "2026-11-27T15:10:23.163Z",
+  "updatedAt": "2026-11-30T19:20:10.167Z",
   "asA": "Squire owner",
   "iWant": "to set Squire up on my Mac from one download, one step at a time, without ever opening Terminal",
   "soThat": "I can install and start using my own assistant without technical help",
@@ -97,7 +97,7 @@
       "id": "AC-201-10",
       "description": "Every window set-up shows comes to the front when it opens, the one after the Claude sign-in included.",
       "testable": true,
-      "given": "A Squire owner setting Squire up, with the browser or another app in front",
+      "given": "A Squire owner setting Squire up, with the browser, another app, or another of set-up's own windows in front",
       "when": "Set-up shows its next window",
       "then": "The window opens in front of every other app's window, so the Squire owner sees it without looking for it; the window before the Claude sign-in tells the Squire owner to come back to Squire afterwards.",
       "verification": "testOnly"
