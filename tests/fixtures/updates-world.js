@@ -300,6 +300,40 @@ function makeCore(rw, dir, { version, key = rw.keys.one.pub, from = w.CORE, fiel
   return dir;
 }
 
+// A newer release's health check that prints one line more than the one
+// installed knows of: its words begin "voice notes:", a kind of line none of
+// today's lists hold (invented for the world; no release has printed it).
+// The release's own check prints it once the check has printed its own lines,
+// when it is run as a program (never when another program imports it):
+//   - run plain (as today's updater runs it), as the line itself;
+//   - run with --classes, the classified mode, as one JSON object on its own
+//     line: {"line": <the line>, "class": "notice"} or {"line": <the line>,
+//     "class": "fault", "area": "voice notes"}.
+// The classified mode's form is this world's contract with the builder, not
+// a form any release prints today: with --classes the check prints each of
+// its lines as such an object, its class "notice" or "fault" (a fault naming
+// its area); an updater that runs a check which answers the mode takes each
+// line's class from the check, and still counts a line with no class as a
+// fault; a check that does not answer it is read by the updater's own lists.
+// The release's own lines are the release's own code; only this one line is
+// the world's.
+const ADDED_HEALTH_LINE = 'voice notes: 2 recordings could not be turned into text yet; the job tries again when the folder changes';
+function addHealthLine(core, kind) {
+  const file = path.join(core, 'tools', 'health.py');
+  const classified = kind === 'notice' ? { line: ADDED_HEALTH_LINE, class: 'notice' } : { line: ADDED_HEALTH_LINE, class: 'fault', area: 'voice notes' };
+  const added = [
+    '# The test world\'s newer release: one line more from its health check.',
+    'import atexit as _world_atexit, json as _world_json, sys as _world_sys',
+    'def _world_added_line():',
+    `    _world_sys.stdout.write((_world_json.dumps(${JSON.stringify(classified)}) if '--classes' in _world_sys.argv[1:] else ${JSON.stringify(ADDED_HEALTH_LINE)}) + '\\n')`,
+    '    _world_sys.stdout.flush()',
+    'if __name__ == \'__main__\':',
+    '    _world_atexit.register(_world_added_line)',
+    '',
+  ].join('\n');
+  fs.writeFileSync(file, added + fs.readFileSync(file, 'utf8'));
+}
+
 // Every file under a core, by its path relative to the core, to its SHA-256.
 function filesOf(dir) {
   const out = {};
@@ -315,8 +349,12 @@ function filesOf(dir) {
 // JSON); badVersion; unlisted (a file under core/ the manifest does not
 // list); missing (a listed file absent); notAnArchive; runnerExits (its
 // runner exits at once); runnerExitsAndSignsOut (also ends the world's
-// Claude sign-in, so the check after the rollback fails too). signWith names
-// the key that signs (default the one the installed core trusts).
+// Claude sign-in, so the check after the rollback fails too);
+// healthAddsNotice and healthAddsFault (a newer release whose health check
+// prints one line more, of a kind the installed updater's own lists do not
+// hold, classed by that release's check as a notice or as a fault: see
+// addHealthLine). signWith names the key that signs (default the one the
+// installed core trusts).
 function buildRelease(rw, { version, shape = 'good', changelog = CHANGELOG, signWith = null, carryKey = null, publish = true } = {}) {
   rw.built = (rw.built || 0) + 1;
   const src = path.join(rw.root, 'build', `${rw.built}-${version}-${shape}`);
@@ -333,6 +371,7 @@ function buildRelease(rw, { version, shape = 'good', changelog = CHANGELOG, sign
       ? `open(${JSON.stringify(path.join(rw.root, 'fake-claude-code.json'))}, 'w').write('{"signedIn": false}')\n` : '';
     fs.writeFileSync(path.join(core, 'tools', 'runner.py'), `import sys\n${signOut}sys.exit(1)\n`);
   }
+  if (shape === 'healthAddsNotice' || shape === 'healthAddsFault') addHealthLine(core, shape === 'healthAddsNotice' ? 'notice' : 'fault');
   const manifest = { version: shape === 'badVersion' ? `${version}-beta` : version, files: filesOf(core), changelog, claudeCodeTested: CLAUDE_CODE };
   if (shape === 'unknownField') manifest.installAlso = 'tools/extra.py';
   if (shape === 'unlisted') fs.writeFileSync(path.join(core, 'tools', 'extra.py'), 'print("not in the manifest")\n');
@@ -1494,6 +1533,7 @@ module.exports = {
   makeSystem,
   makeCore,
   buildRelease,
+  ADDED_HEALTH_LINE,
   ARCHIVE_SHAPES,
   MARKER,
   buildArchiveRelease,

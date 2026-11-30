@@ -67,7 +67,32 @@
 //                            progress window: it is never answered and stays
 //                            up until set-up closes it, as a window with a
 //                            Hide button left on screen does (the owner never
-//                            presses Hide in this world)
+//                            presses Hide in this world). An answer may also
+//                            wait: { afterMs, then } gives then once afterMs
+//                            have passed, as an owner who reads first does.
+//                            Each window also records when its activate takes
+//                            effect: activation, a latency after its process
+//                            started that a case sets per title
+//                            (mac.activation: { [title]: ms, default: ms }),
+//                            0 unless the case says (the world's default, not
+//                            measured: a window comes forward as it opens, as
+//                            this world had it before). The bound is 2170 ms,
+//                            MEASURED on a real Mac: 20 runs under a 10-core
+//                            load, the largest start-to-front 2.170 s, and
+//                            every window that reached the front took 2.073 to
+//                            2.170 s from its process start. Its caveat: it
+//                            was measured with the test login in the
+//                            background, not on screen; a coarser 0.5 s
+//                            sampler gave up to 2.54 s for the same runs; on
+//                            screen it was not measured. Set-up's own
+//                            Windows.DRAWN = 1.0 (core/tools/set-up.py) is the
+//                            code's convention, not a measurement, and the
+//                            bound is over it. The order measured there (the
+//                            later-started window in front 20 of 20) is NOT a
+//                            rule here: a real Mac on screen showed the
+//                            opposite, so a case may make earlier windows
+//                            slower than later ones. A window ended before its
+//                            activation takes effect never comes forward
 //   open                     the browser: records what it was asked to open;
 //                            for a claude.ai address it also writes the
 //                            client record the 2.1.332 profile's server reads
@@ -93,6 +118,41 @@
 //                            measured under Rosetta; that Rosetta passes to
 //                            set-up's children is a HYPOTHESIS a real Mac
 //                            settles
+//
+// How Finder opens the app (openApp), READ on a real Mac with copies of the
+// app's own executable and with small apps of the same kind, never measured
+// as a mechanism: the world models the rule as it was read, not how macOS
+// decides it. Every launch (the first open, runApp, and a fresh one) is
+// recorded in launches.jsonl. A window process carries the app's name only if
+// it is the first window process of its launch to start while the launched
+// process lives (descended from it); every later one is plain "osascript".
+// That is READ for set-up's Python windows; whether a second window started by
+// the executable's own zsh would carry the name was not read, so nothing here
+// depends on it. A launch whose first window has come up has checked in. A
+// second open then does one of three things:
+//   (a) a window carrying the app's name is up: nothing runs, and that window
+//       comes forward (an activation at the moment of the open, the world's
+//       convention; the real reading was in front within 3 seconds);
+//   (b) the launched process lives and no window carrying the name is up:
+//       nothing runs, nothing comes forward, and a launch is recorded that
+//       never checks in (on the real Mac this is INFERRED to be the bouncing
+//       Dock icon);
+//   (c) neither: the app runs afresh with Finder's environment (appEnv), as a
+//       new launch.
+// What this world cannot show: a real reopen Apple event, how macOS itself
+// decides which process carries an app's name, Rosetta, the Dock, App
+// Translocation of a quarantined download, and what is in front to the
+// owner's eye.
+//
+// The end of a run (runApp): the app's own process has ended and set-up's
+// lock (set-up.lock in the Squire home) is free, and has stayed free for
+// RUN_SETTLE_MS (a second, the world's convention, not measured), so a run
+// whose set-up goes on in a process of its own is waited for. A lock held
+// before the run started (another set-up's) is not this run's. The lock is
+// read without taking it, with fcntl's F_GETLK, as zsh's zsystem flock takes
+// it; a lock of another kind is read as the processes with the file open,
+// less the world's windows. killWhen and the time-out reach whatever holds
+// that lock for this run as well as the app's process group.
 //
 // Claude Code's profile: makeInstallerWorld's profile option ('2.1.319', the
 // default, or '2.1.332') is the Remote Control profile of the fake session
@@ -207,6 +267,27 @@ const DEFAULT_MAC = {
 };
 
 const DEFAULT_CLAUDE = { signIn: 'ok', plan: 'pro', server: 'ok' };
+
+// The measured bound on a window's activation (MEASURED, with the caveat in
+// the header) and the world's settle for a run's end (a convention).
+const ACTIVATION_BOUND_MS = 2170;
+const RUN_SETTLE_MS = 1000;
+
+// Reads set-up's lock without taking it: "free", or "held <pid>" (the pid is
+// -1 or 0 for a lock of a kind fcntl does not name).
+const LOCK_READER = `import fcntl, os, struct, sys
+try:
+    fd = os.open(sys.argv[1], os.O_RDONLY)
+except OSError:
+    print('free')
+    sys.exit(0)
+try:
+    got = fcntl.fcntl(fd, fcntl.F_GETLK, struct.pack('qqihh', 0, 0, 0, fcntl.F_WRLCK, 0))
+    start, length, pid, kind, whence = struct.unpack('qqihh', got)
+    print('free' if kind == fcntl.F_UNLCK else 'held %d' % pid)
+finally:
+    os.close(fd)
+`;
 
 const readJsonLines = (file) => (fs.existsSync(file)
   ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -379,7 +460,32 @@ for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { end(s
 const beat = () => { try { fs.writeFileSync(beatFile, String(Date.now())); } catch (e) {} };
 beat();
 setInterval(beat, 50).unref();
-fs.appendFileSync(${JSON.stringify('DIALOGS_FILE')}, JSON.stringify({ title, text, at: Date.now(), opened, pid: process.pid, lines }) + '\\n');
+// When its activate takes effect: the case's latency for this title.
+const act = mac().activation || {};
+const activation = Number(act[title] !== undefined ? act[title] : (act.default !== undefined ? act.default : 0));
+// The app's name: the first window process of a launch, descended from the
+// launched process while it lives, checks that launch in; later ones are
+// plain osascript.
+const launchesFile = ${JSON.stringify('DIALOGS_FILE')}.replace(/dialogs\\.jsonl$/, 'launches.jsonl');
+const claimsDir = ${JSON.stringify('DIALOGS_FILE')}.replace(/dialogs\\.jsonl$/, 'launch-claims');
+let named = null;
+try {
+  const open = fs.readFileSync(launchesFile, 'utf8').split('\\n').filter(Boolean).map((l) => JSON.parse(l))
+    .filter((l) => l.ran && l.pid && !fs.existsSync(claimsDir + '/' + l.id));
+  if (open.length) {
+    const ps = spawnSync('/bin/ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' });
+    const parent = new Map();
+    for (const row of (ps.stdout || '').split('\\n')) { const [a, b] = row.trim().split(/\\s+/).map(Number); if (a) parent.set(a, b); }
+    const above = new Set();
+    for (let p = process.pid, i = 0; i < 64; i += 1) { p = parent.get(p); if (!p || p <= 1) break; above.add(p); }
+    const mine = open.reverse().find((l) => above.has(l.pid));
+    if (mine) {
+      fs.mkdirSync(claimsDir, { recursive: true });
+      try { fs.mkdirSync(claimsDir + '/' + mine.id); named = mine.id; } catch (e) { named = null; }
+    }
+  }
+} catch (e) { named = null; }
+fs.appendFileSync(${JSON.stringify('DIALOGS_FILE')}, JSON.stringify({ title, text, at: Date.now(), opened, pid: process.pid, lines, activation, named }) + '\\n');
 record({ title });
 if (!title) { process.stderr.write('execution error: not one of set-up\\'s windows (-2700)\\n'); process.exit(1); }
 const answers = { ...${JSON.stringify(DEFAULT_ANSWERS)}, ...(mac().answers || {}) };
@@ -400,6 +506,8 @@ if (a && a.waitFor) {
     setTimeout(poll, 100);
   };
   poll();
+} else if (a && a.afterMs !== undefined) {
+  setTimeout(() => { process.stdout.write(String(a.then) + '\\n'); process.exit(0); }, Number(a.afterMs));
 } else if (a && a.hang) hang();
 else if (a && a.cancel) { process.stderr.write('execution error: User canceled. (-128)\\n'); process.exit(1); }
 else { process.stdout.write(String(a) + '\\n'); process.exit(0); }
@@ -656,6 +764,11 @@ function makeInstallerWorld(t, { mac = {}, claude = {}, profile = '2.1.319' } = 
     claudeScript: path.join(root, 'claude-code', 'claude'),
     callsFile: path.join(root, 'mac-calls.jsonl'),
     dialogsFile: path.join(root, 'dialogs.jsonl'),
+    launchesFile: path.join(root, 'launches.jsonl'),
+    claimsDir: path.join(root, 'launch-claims'),
+    opensFile: path.join(root, 'finder-opens.jsonl'),
+    activationsFile: path.join(root, 'activations.jsonl'),
+    lockReader: path.join(root, 'lock-reader.py'),
     toolsDir: path.join(root, 'CommandLineTools'),
     toolsMarker: path.join(root, 'tools-installed'),
     installerScript: path.join(root, 'claude-installer.sh'),
@@ -664,8 +777,11 @@ function makeInstallerWorld(t, { mac = {}, claude = {}, profile = '2.1.319' } = 
   };
   iw.configDir = path.join(iw.squireHome, 'claude-config');
   iw.record = path.join(iw.squireHome, 'set-up.json');
+  iw.lockFile = path.join(iw.squireHome, 'set-up.lock');
   t.after(async () => {
     for (const r of iw.runners) await r.stop();
+    // Whatever still holds set-up's lock in this world, and its group.
+    await endLockHolders(iw, new Set());
     sw.killFakes(world);
     // A window still up (a progress window set-up left behind, its heartbeat
     // fresh, so the process is still the world's window) is ended too.
@@ -684,7 +800,12 @@ function makeInstallerWorld(t, { mac = {}, claude = {}, profile = '2.1.319' } = 
   }
   for (const dir of [iw.inherited, iw.toolsDir, iw.system, path.dirname(iw.claudeScript)]) fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(iw.mergeScript, MERGE_SCRIPT);
+  fs.writeFileSync(iw.lockReader, LOCK_READER);
   iw.set = (changes) => {
+    for (const [title, ms] of Object.entries((changes && changes.activation) || {})) {
+      assert.ok(Number(ms) >= 0 && Number(ms) <= ACTIVATION_BOUND_MS,
+        `a window's activation latency is at most the measured bound, ${ACTIVATION_BOUND_MS} ms; ${title} was given ${ms}`);
+    }
     const next = { ...DEFAULT_MAC, ...(fs.existsSync(iw.macFile) ? JSON.parse(fs.readFileSync(iw.macFile, 'utf8')) : {}), ...changes };
     fs.writeFileSync(iw.macFile, JSON.stringify(next));
     fs.writeFileSync(iw.macPlist, `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>installer</key><string>${next.installer}</string></dict></plist>\n`);
@@ -839,8 +960,11 @@ function startRunnerFromPlist(iw) {
 async function runApp(iw, { launchd = true, killWhen = null, timeout = 150000, env = {} } = {}) {
   const dialogsBefore = readJsonLines(iw.dialogsFile).length;
   const callsBefore = readJsonLines(iw.callsFile).length;
+  // A lock held before this run (another set-up's) is not this run's.
+  const foreign = new Set(lockHolders(iw) || []);
   const exe = path.join(iw.app, APP_EXECUTABLE);
   const child = spawn(exe, [], { cwd: '/', env: appEnv(iw, env), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  recordLaunch(iw, { pid: child.pid, ran: true, by: 'runApp' });
   let stdout = '';
   let stderr = '';
   let exit = null;
@@ -855,21 +979,34 @@ async function runApp(iw, { launchd = true, killWhen = null, timeout = 150000, e
   let killed = false;
   let timedOut = false;
   let started = iw.runners.some((r) => !r.exited());
-  while (!exit) {
+  const kill = async () => {
+    try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { /* gone */ }
+    await sw.waitFor(() => exit, 5000);
+    await endLockHolders(iw, foreign);
+  };
+  // The run ends once the app's own process has ended and set-up's lock has
+  // been free of this run's holders for RUN_SETTLE_MS.
+  let freeSince = null;
+  for (;;) {
     if (launchd && !started && fs.existsSync(path.join(iw.userHome, 'Library', 'LaunchAgents', 'com.stravica.squire.runner.plist'))) {
       started = Boolean(startRunnerFromPlist(iw));
     }
-    if (killWhen && killWhen(iw)) {
+    const held = exit ? ownHolders(iw, foreign) : null;
+    const going = !exit || held.length > 0;
+    if (going && killWhen && killWhen(iw)) {
       killed = true;
-      try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { /* gone */ }
-      await sw.waitFor(() => exit, 5000);
+      await kill();
       break;
     }
-    if (Date.now() > end) {
+    if (going && Date.now() > end) {
       timedOut = true;
-      try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { /* gone */ }
-      await sw.waitFor(() => exit, 5000);
+      await kill();
       break;
+    }
+    if (exit) {
+      if (held.length) freeSince = null;
+      else if (freeSince === null) freeSince = Date.now();
+      else if (Date.now() - freeSince >= RUN_SETTLE_MS) break;
     }
     await sw.sleep(100);
   }
@@ -886,19 +1023,100 @@ async function runApp(iw, { launchd = true, killWhen = null, timeout = 150000, e
   };
 }
 
-// Starts the app without waiting, for a second set-up beside a first.
+// Starts the app without waiting: a first set-up that a case lets run while
+// it does something else. Never a second open (that is openApp, Finder's
+// rule). kill() reaches the app's process group and whatever holds set-up's
+// lock for it.
 function startApp(iw, { env = {} } = {}) {
+  return launchApp(iw, { env, by: 'startApp' });
+}
+
+// The app run afresh as a new launch, with Finder's environment.
+function launchApp(iw, { env = {}, by = 'launch', id = null, at = null } = {}) {
+  const foreign = new Set(lockHolders(iw) || []);
   const child = spawn(path.join(iw.app, APP_EXECUTABLE), [], { cwd: '/', env: appEnv(iw, env), stdio: 'ignore', detached: true });
+  const launch = recordLaunch(iw, { id, at, pid: child.pid, ran: true, by });
   let exit = null;
   child.on('exit', (status, signal) => { exit = { status, signal }; });
   return {
+    launch: launch.id,
     pid: child.pid,
     exited: () => exit,
     async kill() {
       try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { /* gone */ }
       await sw.waitFor(() => exit, 5000);
+      await endLockHolders(iw, foreign);
     },
   };
+}
+
+// The world's launches, each { id, at, pid, ran, by, checkedIn }.
+function launches(iw) {
+  return readJsonLines(iw.launchesFile).map((l) => ({ ...l, checkedIn: fs.existsSync(path.join(iw.claimsDir, l.id)) }));
+}
+
+function recordLaunch(iw, { id = null, at = null, ...rest }) {
+  const launch = { id: id || `launch-${readJsonLines(iw.launchesFile).length + 1}-${crypto.randomBytes(3).toString('hex')}`, at: at || Date.now(), ...rest };
+  fs.appendFileSync(iw.launchesFile, JSON.stringify(launch) + '\n');
+  return launch;
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return false; } };
+
+// Squire opened again from Finder, by the world's rule (the header's (a) to
+// (c)). Returns { clause, launch, pid, kill } (kill only for (c)).
+function openApp(iw, { env = {} } = {}) {
+  const at = Date.now();
+  const namedUp = windowTimeline(iw).filter((x) => x.named && x.closed === null).pop();
+  if (namedUp) {
+    fs.appendFileSync(iw.activationsFile, JSON.stringify({ pid: namedUp.pid, at }) + '\n');
+    fs.appendFileSync(iw.opensFile, JSON.stringify({ at, clause: 'a', forward: namedUp.pid }) + '\n');
+    return { clause: 'a', at, forward: namedUp.pid, async kill() {} };
+  }
+  if (launches(iw).some((l) => l.ran && l.pid && alive(l.pid))) {
+    const launch = recordLaunch(iw, { at, ran: false, by: 'finder' });
+    fs.appendFileSync(iw.opensFile, JSON.stringify({ at, clause: 'b', launch: launch.id }) + '\n');
+    return { clause: 'b', at, launch: launch.id, async kill() {} };
+  }
+  const run = launchApp(iw, { env, by: 'finder', at });
+  fs.appendFileSync(iw.opensFile, JSON.stringify({ at, clause: 'c', launch: run.launch, pid: run.pid }) + '\n');
+  return { clause: 'c', at, ...run };
+}
+
+// Who holds set-up's lock: null when it is free, else the holders' pids ([]
+// when held by a process fcntl does not name and none has the file open).
+function lockHolders(iw) {
+  if (!fs.existsSync(iw.lockFile)) return null;
+  const r = spawnSync(w.PYTHON, ['-I', '-B', iw.lockReader, iw.lockFile], { encoding: 'utf8', timeout: 10000 });
+  const out = String(r.stdout || '').trim();
+  if (!out.startsWith('held')) return null;
+  const pid = Number(out.split(' ')[1]);
+  if (pid > 1) return [pid];
+  const windows = new Set(readJsonLines(iw.dialogsFile).map((d) => d.pid));
+  const l = spawnSync('/usr/sbin/lsof', ['-n', '-P', '-t', '--', iw.lockFile], { encoding: 'utf8', timeout: 10000 });
+  return String(l.stdout || '').split('\n').map(Number).filter((p) => p > 1 && !windows.has(p));
+}
+
+// This run's holders: every holder not held before it; a lock held by a
+// process the world cannot name counts as this run's unless one was held
+// before.
+function ownHolders(iw, foreign) {
+  const h = lockHolders(iw);
+  if (h === null) return [];
+  if (h.length === 0) return foreign.size ? [] : ['unnamed'];
+  return h.filter((p) => !foreign.has(p));
+}
+
+async function endLockHolders(iw, foreign) {
+  for (let i = 0; i < 3; i += 1) {
+    const mine = ownHolders(iw, foreign).filter((p) => typeof p === 'number');
+    if (!mine.length) return;
+    for (const p of mine) {
+      try { process.kill(-p, 'SIGKILL'); } catch (e) { /* not a group of its own */ }
+      try { process.kill(p, 'SIGKILL'); } catch (e) { /* gone */ }
+    }
+    await sw.waitFor(() => !mine.some(alive), 5000);
+  }
 }
 
 function describeRun(run) {
@@ -942,13 +1160,18 @@ const hostileCalls = (iw) => readJsonLines(iw.hostileFile);
 
 // Set-up's window timeline: every window the world's osascript showed, in
 // the order it opened, each { title, text, lines, pid, opened, closed,
-// closedBy } in ms since 1970. closed is the end the window recorded; for a
-// window that recorded none (ended by SIGKILL) its last heartbeat plus 100
-// ms, the world's resolution; null while it is still up.
+// closedBy, named, activations, activated } in ms since 1970. closed is the
+// end the window recorded; for a window that recorded none (ended by SIGKILL)
+// its last heartbeat plus 100 ms, the world's resolution; null while it is
+// still up. activations are the moments it came forward while up: its own
+// activate (opened plus its latency) and any open that brought it forward;
+// activated is the first, null if it never came forward. named is the launch
+// it checked in, when it carries the app's name.
 const RESOLUTION_MS = 100;
 function windowTimeline(iw) {
   const ends = new Map();
   for (const c of readJsonLines(iw.closesFile)) if (!ends.has(c.pid)) ends.set(c.pid, c);
+  const forward = readJsonLines(iw.activationsFile);
   return readJsonLines(iw.dialogsFile).filter((d) => d.pid).map((d) => {
     const end = ends.get(d.pid);
     let closed = end ? end.closed : null;
@@ -965,8 +1188,26 @@ function windowTimeline(iw) {
         closedBy = 'killed';
       }
     }
-    return { title: d.title, text: d.text, lines: d.lines || [], pid: d.pid, opened: d.opened || d.at, closed, closedBy };
+    const opened = d.opened || d.at;
+    const up = (m) => closed === null || m <= closed;
+    const activations = [opened + Number(d.activation || 0), ...forward.filter((f) => f.pid === d.pid).map((f) => f.at)]
+      .filter(up).sort((a, b) => a - b);
+    return { title: d.title, text: d.text, lines: d.lines || [], pid: d.pid, opened, closed, closedBy,
+      named: d.named || null, activations, activated: activations.length ? activations[0] : null };
   }).sort((a, b) => a.opened - b.opened);
+}
+
+// The window in front at moment t: of the windows up then, the one whose
+// latest activation at or before t is the latest (the later opened on a tie);
+// none when no window up has come forward.
+function frontAt(timeline, t) {
+  let front = null;
+  let best = -Infinity;
+  for (const x of windowsAt(timeline, t)) {
+    const last = x.activations.filter((m) => m <= t).pop();
+    if (last !== undefined && last >= best) { best = last; front = x; }
+  }
+  return front;
 }
 
 // The windows on screen at moment t (opened at or before it, not yet closed).
@@ -1008,6 +1249,12 @@ module.exports = {
   startRunnerFromPlist,
   runApp,
   startApp,
+  launchApp,
+  openApp,
+  launches,
+  lockHolders,
+  ACTIVATION_BOUND_MS,
+  RUN_SETTLE_MS,
   describeRun,
   readRecord,
   doneSteps,
@@ -1020,5 +1267,6 @@ module.exports = {
   RESOLUTION_MS,
   windowTimeline,
   windowsAt,
+  frontAt,
   gapsIn,
 };

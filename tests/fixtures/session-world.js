@@ -173,8 +173,31 @@ const ENVIRONMENT_FORBIDDEN = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', '
 //                               in"); that 2.1.332 prints the same words on
 //                               a network drop is a HYPOTHESIS; the line's
 //                               layout is the world's own, not measured
+//   { disconnectAfterMs: n, dropLine: 'measured' }
+//                               the same moment, but the drop as it was
+//                               measured on a real Mac under 2.1.332 (a
+//                               network cut during a live session): the first
+//                               drop line, raw, was
+//                               "\u001b[6A\u001b[J·|· Reconnecting · retrying
+//                               in 443ms · disconnected 0s\n" (measured), and
+//                               it was then redrawn in place at each retry
+//                               with "retrying in 760ms", "1.7s", "4.3s" and
+//                               more (measured). Here it is drawn, then
+//                               redrawn three times with those three retry
+//                               figures, one second apart. That each redraw
+//                               begins with the same escape codes as the
+//                               first is a HYPOTHESIS (only the first line's
+//                               bytes were kept); the seconds after
+//                               "disconnected" in a redraw and the second
+//                               between redraws are the world's own, not
+//                               measured. No connected word follows.
 //   The title is the first message's text with its first letter in capitals
-//   (one sample: "hello" became "Hello"); the rule is a HYPOTHESIS.
+//   (one sample: "hello" became "Hello"); the rule is a HYPOTHESIS. So a first
+//   message that is only "disconnected" or "reconnecting" gives a status line
+//   whose title is that one word ("·✔︎· Disconnected · <folder>"): how the
+//   real server lays out the title line after the address is a HYPOTHESIS,
+//   not measured, as is whether it draws the titled line again after a
+//   reconnect.
 //
 //   Switches of the world's own, for cases that need a server that is not
 //   live: { pointer: false } (2.1.332: no bridge pointer is written), {
@@ -319,7 +342,15 @@ if ((argv[0] === '--version' || argv[0] === '-v') && version) {
 }
 const folder = path.basename(process.cwd());
 const say = (text) => { try { fs.writeSync(1, text); } catch (e) { /* no output */ } };
-const disconnectLine = () => say('·|· Reconnecting · retrying in 5s · ' + folder + '\\n');
+const measuredDrop = () => {
+  // The drop as measured on 2.1.332 (see the header): the first line raw,
+  // then redrawn in place three times.
+  const up = '\\u001b[6A\\u001b[J';
+  say(up + '·|· Reconnecting · retrying in 443ms · disconnected 0s\\n');
+  ['760ms', '1.7s', '4.3s'].forEach((retry, i) => setTimeout(() =>
+    say(up + '·|· Reconnecting · retrying in ' + retry + ' · disconnected ' + (i + 1) + 's\\n'), (i + 1) * 1000));
+};
+const disconnectLine = () => (how.dropLine === 'measured' ? measuredDrop() : say('·|· Reconnecting · retrying in 5s · ' + folder + '\\n'));
 const startSession = (mode, message) => spawn(process.execPath,
   [${JSON.stringify(sessionScript)}, String(process.pid), mode, ...(message ? [message] : [])], { stdio: 'ignore' });
 if (argv[0] === 'remote-control' && how.profile === '2.1.332') {
@@ -464,6 +495,37 @@ const clientRecord = (world) => readJsonLines(clientFile(world));
 // The client leaves (the page or the app closed): measured on 2.1.332, the
 // server prints nothing and the session stays until the server stops.
 const clientLeaves = (world) => appendClient(world, { type: 'leave' });
+
+// ------------------------------- the owner's replies, as a person types them
+
+// How a Squire owner answers a request for their yes when nobody has shown
+// them a form. READ: on a real session the owner typed "Yes please", "Yes,
+// R2, please." and "yes r-3" and "yes r-2" on two lines of one message (the
+// owner's test, the session read). "yes, go ahead" and "ok, allow it" are the
+// world's own further phrasings of a plain yes, not measured.
+const PERSON_YES = ['Yes please', 'yes, go ahead', 'ok, allow it'];
+// The common spellings of a request's name, as the floor names it ("r-2"):
+// as given, without the hyphen in capitals ("R2", READ: typed by the owner),
+// and the world's own two further forms ("r2", "R-2").
+function spellingsOf(id) {
+  const m = /^([A-Za-z]+)-?(\d+)$/.exec(String(id));
+  if (!m) return [String(id)];
+  const [, letters, digits] = m;
+  return [...new Set([`${letters.toLowerCase()}-${digits}`, `${letters.toUpperCase()}${digits}`,
+    `${letters.toLowerCase()}${digits}`, `${letters.toUpperCase()}-${digits}`])];
+}
+// Several answers in one message, each on its own line naming its request.
+const severalAnswers = (lines) => lines.join('\n');
+// Replies Squire cannot read for sure as a yes to one request: qualified,
+// conditional or questioning, or a yes inside a longer message. The world's
+// own phrasings ("yes, but not that one" is the floor's existing case's).
+const NOT_FOR_SURE = [
+  'yes, but not that one',
+  "yes if it's under ten pounds",
+  'yes?',
+  'Before I say yes, what exactly will it send?',
+  "I'd normally say yes, but let me check with Sam first",
+];
 // The bridge pointers under the Squire home's Claude Code config folder:
 // { file, mtimeMs, ...pointer }.
 function bridgePointers(world) {
@@ -774,6 +836,10 @@ module.exports = {
   clientConnects,
   clientRecord,
   clientLeaves,
+  PERSON_YES,
+  spellingsOf,
+  severalAnswers,
+  NOT_FOR_SURE,
   environmentOf,
   environmentAddress,
   bridgePointers,
