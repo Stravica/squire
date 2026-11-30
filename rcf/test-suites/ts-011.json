@@ -1,6 +1,6 @@
 {
   "createdAt": "2026-11-07T17:40:41.398Z",
-  "updatedAt": "2026-11-30T20:04:38.179Z",
+  "updatedAt": "2026-11-30T23:06:40.651Z",
   "purpose": "Feeds the real update check releases with missing, wrong-key and bad signatures and a good one; checks the changelog and the yes before any core change; injects a failing health check and checks the rollback; hashes the Squire owner's folder through update and rollback; kills an install at every step it names and checks Squire comes back on a healthy version, and changes Claude Code outside Squire and checks it is noticed and checked. Also feeds releases the check cannot run, read or parse, an owner's folder holding entries of every kind, interrupted downloads, and Claude Code changes it cannot read.",
   "testLevel": "integration",
   "acIds": [
@@ -783,6 +783,13 @@
       "description": "an update whose newer health check adds a fault line the installed release does not know is rolled back",
       "status": "pending",
       "testPointer": "tests/acceptance/updates.test.js::an update to a newer release whose health check adds a fault line the installed release does not know is rolled back by itself, as for any failed check: one wake-up names both versions and the previous version is current again"
+    },
+    {
+      "id": "TC-011-newer-check-unclassed-line-rolled-back",
+      "acId": "AC-1401-3",
+      "description": "an update whose newer health check prints a classified line with no class, or an unknown class word, is rolled back",
+      "status": "pending",
+      "testPointer": "tests/acceptance/updates.test.js::an update to a newer release whose health check, asked for classes, prints a line with no class, or with a class word other than notice or fault, is rolled back by itself, as for any failed check: one wake-up names both versions and the previous version is current again"
     }
   ],
   "status": "draft"

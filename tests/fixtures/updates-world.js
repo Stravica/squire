@@ -317,10 +317,20 @@ function makeCore(rw, dir, { version, key = rw.keys.one.pub, from = w.CORE, fiel
 // fault; a check that does not answer it is read by the updater's own lists.
 // The release's own lines are the release's own code; only this one line is
 // the world's.
+// Two further kinds, each set only by a case that names its shape (world
+// faults, a world model and not a measured line; no release prints either):
+// kind 'unclassed' prints the line in the classified mode as {"line": <the
+// line>} with no class, and kind 'unknownClass' as {"line": <the line>,
+// "class": "remark"}, a class word other than notice or fault. By the
+// contract above each is a line the updater counts as a fault. Run plain,
+// each prints the line itself, as the other kinds do.
 const ADDED_HEALTH_LINE = 'voice notes: 2 recordings could not be turned into text yet; the job tries again when the folder changes';
 function addHealthLine(core, kind) {
   const file = path.join(core, 'tools', 'health.py');
-  const classified = kind === 'notice' ? { line: ADDED_HEALTH_LINE, class: 'notice' } : { line: ADDED_HEALTH_LINE, class: 'fault', area: 'voice notes' };
+  const classified = kind === 'notice' ? { line: ADDED_HEALTH_LINE, class: 'notice' }
+    : kind === 'unclassed' ? { line: ADDED_HEALTH_LINE }
+      : kind === 'unknownClass' ? { line: ADDED_HEALTH_LINE, class: 'remark' }
+        : { line: ADDED_HEALTH_LINE, class: 'fault', area: 'voice notes' };
   const added = [
     '# The test world\'s newer release: one line more from its health check.',
     'import atexit as _world_atexit, json as _world_json, sys as _world_sys',
@@ -353,8 +363,10 @@ function filesOf(dir) {
 // healthAddsNotice and healthAddsFault (a newer release whose health check
 // prints one line more, of a kind the installed updater's own lists do not
 // hold, classed by that release's check as a notice or as a fault: see
-// addHealthLine). signWith names the key that signs (default the one the
-// installed core trusts).
+// addHealthLine); healthAddsUnclassed and healthAddsUnknownClass (the same
+// line, classed by that release's check with no class, or with a class word
+// other than notice or fault: world faults, see addHealthLine). signWith
+// names the key that signs (default the one the installed core trusts).
 function buildRelease(rw, { version, shape = 'good', changelog = CHANGELOG, signWith = null, carryKey = null, publish = true } = {}) {
   rw.built = (rw.built || 0) + 1;
   const src = path.join(rw.root, 'build', `${rw.built}-${version}-${shape}`);
@@ -372,6 +384,7 @@ function buildRelease(rw, { version, shape = 'good', changelog = CHANGELOG, sign
     fs.writeFileSync(path.join(core, 'tools', 'runner.py'), `import sys\n${signOut}sys.exit(1)\n`);
   }
   if (shape === 'healthAddsNotice' || shape === 'healthAddsFault') addHealthLine(core, shape === 'healthAddsNotice' ? 'notice' : 'fault');
+  if (shape === 'healthAddsUnclassed' || shape === 'healthAddsUnknownClass') addHealthLine(core, shape === 'healthAddsUnclassed' ? 'unclassed' : 'unknownClass');
   const manifest = { version: shape === 'badVersion' ? `${version}-beta` : version, files: filesOf(core), changelog, claudeCodeTested: CLAUDE_CODE };
   if (shape === 'unknownField') manifest.installAlso = 'tools/extra.py';
   if (shape === 'unlisted') fs.writeFileSync(path.join(core, 'tools', 'extra.py'), 'print("not in the manifest")\n');

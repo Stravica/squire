@@ -631,6 +631,23 @@ test('an update to a newer release whose health check adds a fault line the inst
   assert.equal((R.currentRelease(rw) || {}).current, R.INSTALLED, 'current-release.json must name the previous release');
 });
 
+// A line the newer release's check prints in the classified mode with no
+// class, or with a class word other than notice or fault, is a line the
+// updater cannot place: by the world's contract (updates-world.js
+// addHealthLine) it counts as a fault, so the update is rolled back as for
+// any failed check, never kept on a line nobody classed.
+test('an update to a newer release whose health check, asked for classes, prints a line with no class, or with a class word other than notice or fault, is rolled back by itself, as for any failed check: one wake-up names both versions and the previous version is current again', LONG, async (t) => {
+  for (const shape of ['healthAddsUnclassed', 'healthAddsUnknownClass']) {
+    const rw = await healthyWorld(t);
+    const bad = R.buildRelease(rw, { version: NEXT, shape });
+    stage(rw, bad);
+    const { sent } = await R.installAtMac(rw, bad);
+    assert.equal(rolledBack(sent, NEXT, R.INSTALLED).length, 1, `${shape}: one wake-up must say Squire rolled ${NEXT} back to ${R.INSTALLED}; sent ${JSON.stringify(sent)}`);
+    assert.ok(R.coreIs(rw, rw.appCore), `${shape}: the previous release's core must be laid down again, file for file`);
+    assert.equal((R.currentRelease(rw) || {}).current, R.INSTALLED, `${shape}: current-release.json must name the previous release`);
+  }
+});
+
 test('when the check after a rollback fails too, a health line names both versions and a support ticket is offered', LONG, async (t) => {
   const rw = await healthyWorld(t);
   const bad = R.buildRelease(rw, { version: NEXT, shape: 'runnerExitsAndSignsOut' });
