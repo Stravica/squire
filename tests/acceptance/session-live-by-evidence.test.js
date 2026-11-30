@@ -159,6 +159,60 @@ test("a live 2.1.332 server whose session title, the owner's first message, hold
   }
 });
 
+// The owner's first message may be the status word alone: its title is then
+// that one word in the status position ("·✔︎· Disconnected · <folder>"; the
+// world's title rule and the line's layout are HYPOTHESES, session-world.js).
+// It is still the owner's text, never the server's status, so the live server
+// and its session are kept.
+test("a live 2.1.332 server whose first message, and so its session title, is only the word disconnected, or only the word reconnecting, is kept with its session: one server over 75 seconds, the first server and its session process still running", { timeout: 240000 }, async (t) => {
+  const messages = [
+    ['a first message that is only disconnected', 'disconnected', 'Disconnected'],
+    ['a first message that is only reconnecting', 'reconnecting', 'Reconnecting'],
+  ];
+  const worlds = messages.map(([what, text, title]) => ({ what, text, title, x: liveWorld(t, { profile: '2.1.332' }) }));
+  for (const c of worlds) {
+    c.server = await firstServer(c.x, `the 2.1.332 server for ${c.what}`);
+    await s.waitFor(() => s.environmentOf(c.x.world), 10000);
+    s.clientConnects(c.x.world, { text: c.text });
+  }
+  for (const c of worlds) {
+    c.session = await s.waitFor(() => c.x.fake.sessions()[0], 15000);
+    assert.ok(c.session, `${c.what}: the client's first message must make the session (the world's profile); session.log: ${JSON.stringify(s.sessionLog(c.x.world).slice(-400))}`);
+    const shown = await s.waitFor(() => s.sessionLog(c.x.world).includes(`· ${c.title} ·`), 5000);
+    assert.ok(shown, `${c.what}: the server must print the session's title, the one word, in its status line (the world's profile); session.log: ${JSON.stringify(s.sessionLog(c.x.world).slice(-400))}`);
+  }
+  await s.sleep(75000);
+  for (const c of worlds) {
+    assert.equal(c.x.fake.serverCalls().length, 1,
+      `${c.what}: a live server whose session title is only a status word, the owner's own text, must be kept: one server over 75 seconds; servers started: ${describeServers(c.x)}; ` +
+      `session.log: ${JSON.stringify(s.sessionLog(c.x.world).slice(-600))}`);
+    assert.ok(!w.processGone(c.server.pid), `${c.what}: the first server must still be running after 75 seconds`);
+    assert.ok(!w.processGone(c.session.pid), `${c.what}: the session the owner's first message made must still be running after 75 seconds`);
+  }
+});
+
+// The drop as it was measured on a real Mac under 2.1.332: the drop line drawn
+// with its escape codes and redrawn in place at each retry, no connected word
+// after it (session-world.js, dropLine 'measured'). A guard: read as a drop.
+test("a 2.1.332 server whose connection drops as measured, its drop line drawn with escape codes and redrawn in place three times with no connected word after it, is read as a drop and replaced about a minute after the drop", { timeout: 240000 }, async (t) => {
+  const x = liveWorld(t, { profile: '2.1.332', disconnectAfterMs: 5000, dropLine: 'measured' });
+  await firstServer(x, 'the 2.1.332 server');
+  await s.waitFor(() => s.environmentOf(x.world), 10000);
+  s.clientConnects(x.world);
+  const made = await s.waitFor(() => s.sessionRecords(x.world)[0], 15000);
+  assert.ok(made, `the client must make the session (the world's profile); session.log: ${JSON.stringify(s.sessionLog(x.world).slice(-400))}`);
+  const dropped = await s.waitFor(() => /Reconnecting · retrying in 443ms/.test(s.sessionLog(x.world)), 20000);
+  assert.ok(dropped, `the server must print the measured drop line; session.log: ${JSON.stringify(s.sessionLog(x.world).slice(-400))}`);
+  const dropAt = Date.now();
+  const redrawn = await s.waitFor(() => s.sessionLog(x.world).includes('retrying in 4.3s'), 10000);
+  assert.ok(redrawn, `the drop line must be redrawn in place three times (the world's model); session.log: ${JSON.stringify(s.sessionLog(x.world).slice(-600))}`);
+  await s.waitFor(() => x.fake.serverCalls().length >= 2, 100000, 500);
+  const calls = x.fake.serverCalls();
+  assert.ok(calls.length >= 2, `the measured drop, with no connected word after it, must replace the server about a minute after the drop; servers started: ${describeServers(x)}; session.log: ${JSON.stringify(s.sessionLog(x.world).slice(-600))}`);
+  const after = calls[1].at - dropAt;
+  assert.ok(after >= 45000 && after <= 90000, `replaced about 60 seconds after the drop; replaced ${after} ms after it was seen`);
+});
+
 test("a 2.1.332 server stopped from outside, as an update's install stops it, before any client made a session is not recorded as stopped before any session started and the health check names no fault for it; under 2.1.319 the same; a server that dies before it was ever live is still named", { timeout: 180000 }, async (t) => {
   const stopFromOutside = async (x, what) => {
     const call = await firstServer(x, what);

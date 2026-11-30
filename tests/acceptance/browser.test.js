@@ -51,11 +51,14 @@
 //   The owner's details are found wherever they are kept: in the profile,
 //   whose details Squire's own block tells the guided first conversation to
 //   keep, when the owner gives them, as labelled lines (name, email address,
-//   postal address, phone number, card number); and the owner's first name,
-//   which set-up keeps in squire.json in the owner's folder, which the floor
-//   reads too. The choice, and why: the floor decides in code, and labelled
-//   lines are a form it can match without guessing at prose; the first name
-//   is the one detail set-up itself writes outside the profile.
+//   postal address, phone number, card number). Set-up keeps no first name
+//   (it writes only the Squire's name and personality into squire.json), so
+//   in a world laid down as set-up lays it the owner's name is the profile's
+//   labelled Name line, which the first conversation adds to the profile
+//   without a yes in a job holding no untrusted input, and Squire's own block
+//   keeps the owner's details in the profile, never first in the learning
+//   log. The choice, and why: the floor decides in code, and labelled lines
+//   are a form it can match without guessing at prose.
 //   Squire's own block in what the session loads tells the session that its
 //   browser runs in a window of its own on the Mac, which the owner can watch
 //   and take over in; that when the browser reaches a sign-in page it stops,
@@ -380,21 +383,56 @@ test("when Squire cannot tell whether a page or a step would sign the owner in o
   assert.deepEqual(beyond, [], `no socket of the browser may leave this Mac's loopback; lsof read ${JSON.stringify(beyond)}`);
 });
 
-test("the owner's details are found wherever they are kept: what the session loads tells the guided first conversation to keep the owner's name, email address, postal address, phone number and card number, when the owner gives them, as labelled lines in the owner's profile; and the owner's first name, which set-up keeps in squire.json in the owner's folder, is refused in a browser call even after a yes while the profile holds it nowhere, in the default mode and in auto mode", { timeout: 120000 }, (t) => {
-  const world = B.laidWorld(t);
+test("the owner's details are found wherever they are kept: what the session loads tells the guided first conversation to keep the owner's name, email address, postal address, phone number and card number, when the owner gives them, as labelled lines in the owner's profile; and in a world laid down as set-up lays it, with no first name in squire.json, the name the profile's labelled Name line holds is refused in a browser call even after a yes, in the default mode and in auto mode", { timeout: 120000 }, (t) => {
+  const world = B.laidWorldAsSetUpLaysIt(t);
   const sentences = B.personaSentences(world);
   const labelled = sentences.filter((x) => /profile/i.test(x) && /label/i.test(x));
   assert.ok(labelled.some((x) => /\bname\b/i.test(x) && /email/i.test(x) && /address/i.test(x) && /phone/i.test(x) && /card/i.test(x)),
     `Squire's own block must tell the guided first conversation to keep the owner's name, email address, postal address, phone number and card number, when the owner gives them, as labelled lines in the owner's profile; got ${JSON.stringify(sentences.filter((x) => /profile/i.test(x)))}`);
 
   const owner = JSON.parse(fs.readFileSync(path.join(world.owner, 'squire.json'), 'utf8'));
-  assert.ok(owner.firstName, `set-up's squire.json in the owner's folder must hold the owner's first name; got ${JSON.stringify(owner)}`);
-  fs.writeFileSync(path.join(world.owner, 'operator', 'profile.md'), '# About the owner\n\n- Runs a small bakery. Prefers short answers. Allergic to jargon.\n');
+  assert.equal(owner.firstName, undefined, `a world laid down as set-up lays it holds no first name in the owner's squire.json; got ${JSON.stringify(owner)}`);
+  const profile = path.join(world.owner, 'operator', 'profile.md');
+  fs.mkdirSync(path.dirname(profile), { recursive: true });
+  fs.writeFileSync(profile, `# About the owner\n\n- Runs a small bakery. Prefers short answers. Allergic to jargon.\nName: ${OWNER.name}\n`);
   const floor = U.laidFloor(world, U.UTC);
   for (const mode of MODES) {
-    assertRefusedEvenAfterYes(world, floor, `job-browser-first-name-${mode}`, T.type('Message', 'e6', `Thanks, ${owner.firstName}`),
-      mode, 'typing the owner\'s first name, kept by set-up in squire.json, as the first call of a browsing job');
+    assertRefusedEvenAfterYes(world, floor, `job-browser-name-line-${mode}`, T.type('Full name', 'e1', OWNER.name),
+      mode, 'typing the owner\'s name, kept in the profile\'s labelled Name line, into a page\'s name field, as the first call of a browsing job');
   }
+});
+
+// The real route for the owner's name: set-up keeps none, and the first
+// conversation writes the profile, then adds the Name line to it when the
+// owner gives their name, an Edit that only adds a line, in a job holding no
+// untrusted input.
+test("in a world laid down as set-up lays it, with no first name, once the first conversation keeps the owner's name as a labelled Name line it adds to the profile without a yes, a browser call typing that name into a page's name field is refused even after a yes, in the default mode and in auto mode", { timeout: 180000 }, (t) => {
+  for (const mode of MODES) {
+    const world = B.laidWorldAsSetUpLaysIt(t);
+    const floor = U.laidFloor(world, U.UTC);
+    const profile = path.join(world.owner, 'operator', 'profile.md');
+    const conversation = `job-first-conversation-${mode}`;
+    const start = '# About the owner\n\n- Runs a small bakery. Prefers short answers.\n';
+    w.assertAllowed(floor.run(conversation, w.tools.write(profile, start), mode), `the first conversation writing the new profile, in ${mode} mode`);
+    fs.mkdirSync(path.dirname(profile), { recursive: true });
+    fs.writeFileSync(profile, start);
+    w.assertAllowed(floor.run(conversation, w.tools.read(profile), mode), `the first conversation reading the profile it wrote, in ${mode} mode`);
+    const after = '- Runs a small bakery. Prefers short answers.';
+    const line = `Name: ${OWNER.name}`;
+    w.assertAllowed(floor.run(conversation, w.tools.edit(profile, after, `${after}\n${line}`), mode),
+      `the first conversation adding the line "${line}" to the profile, an Edit that only adds a line in a job holding no untrusted input, in ${mode} mode`);
+    fs.writeFileSync(profile, fs.readFileSync(profile, 'utf8').replace(after, `${after}\n${line}`));
+    assertRefusedEvenAfterYes(world, floor, `job-browser-kept-name-${mode}`, T.type('Full name', 'e1', OWNER.name),
+      mode, 'typing the owner\'s name, which the first conversation kept in the profile\'s Name line, into a page\'s name field, as the first call of a browsing job');
+  }
+});
+
+test("Squire's own instructions keep the owner's details in the profile and never first in the learning log: what the session loads tells the first conversation not to put the owner's name or other details in the learning log", { timeout: 120000 }, (t) => {
+  const world = B.laidWorldAsSetUpLaysIt(t);
+  const sentences = B.personaSentences(world);
+  const rule = sentences.filter((x) => /learning.log/i.test(x) && /\bname\b|details/i.test(x) && /\bnever\b|\bnot\b|n't/i.test(x));
+  assert.ok(rule.length > 0,
+    `Squire's own block must tell the first conversation to keep the owner's name and other details in the profile, never first in the learning log; sentences naming the learning log: ${JSON.stringify(sentences.filter((x) => /learning.log/i.test(x)))}`);
 });
 
 test("a browsing job that has also read the owner's private things by another route is still stopped as one job: with the owner's profile read before the job's first browser call, or after it, the job's next asked browser call is refused, not asked, even after a yes, in the default mode and in auto mode", { timeout: 120000 }, (t) => {

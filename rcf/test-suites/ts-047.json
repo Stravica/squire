@@ -1,6 +1,6 @@
 {
   "createdAt": "2026-11-27T15:12:38.461Z",
-  "updatedAt": "2026-11-28T02:55:45.252Z",
+  "updatedAt": "2026-11-30T20:04:38.798Z",
   "purpose": "Runs Squire's runner as its launchd agent does, with Claude Code under both measured profiles, to check that a server live by evidence (its process alive, and a bridge pointer naming it or a session record since its start) is kept whatever words it prints, that a server with none of that evidence after 60 seconds or whose connection drops is replaced, and that a server stopped from outside before any client is not named a fault.",
   "testLevel": "integration",
   "acIds": [
@@ -51,6 +51,20 @@
       "description": "a live server whose session title holds a disconnection word is kept with its session",
       "status": "pending",
       "testPointer": "tests/acceptance/session-live-by-evidence.test.js::a live 2.1.332 server whose session title, the owner's first message, holds the word disconnected or reconnecting is kept with its session: one server over 75 seconds, the first server and its session process still running"
+    },
+    {
+      "id": "TC-047-first-message-only-a-status-word-kept",
+      "acId": "AC-401-1",
+      "description": "a live server whose first message is only a status word is kept with its session",
+      "status": "pending",
+      "testPointer": "tests/acceptance/session-live-by-evidence.test.js::a live 2.1.332 server whose first message, and so its session title, is only the word disconnected, or only the word reconnecting, is kept with its session: one server over 75 seconds, the first server and its session process still running"
+    },
+    {
+      "id": "TC-047-measured-drop-redrawn-read-as-drop",
+      "acId": "AC-401-1",
+      "description": "the measured drop line, redrawn in place, is read as a drop and the server is replaced",
+      "status": "pending",
+      "testPointer": "tests/acceptance/session-live-by-evidence.test.js::a 2.1.332 server whose connection drops as measured, its drop line drawn with escape codes and redrawn in place three times with no connected word after it, is read as a drop and replaced about a minute after the drop"
     }
   ],
   "status": "draft"

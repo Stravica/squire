@@ -92,7 +92,8 @@ test("the installer's own half of set-up, the yes, Claude Code's download and in
 // runs from the moment its window opens until the next step's window opens
 // (set-up opens a step's window, then does its work), the last until the
 // window that says set-up is ready; the window in front at a moment is the
-// last opened of those on screen, as every window comes to the front.
+// one on screen that came forward last (the world's activation model:
+// installer-world.js frontAt).
 const OWN_STEPS = [
   ['naming done', 'the Squire folder', 'ownerFolder', 'Step 6 of 11', /\bfolder\b/i],
   ['ownerFolder done', 'laying Squire down', 'layDown', 'Step 7 of 11', /\bparts\b|\bspeech helper\b/i],
@@ -102,9 +103,10 @@ const OWN_STEPS = [
   ['phone done', 'the wait for the session', 'firstConversation', 'Step 11 of 11', /\bsession\b|\bconversation\b/i],
 ];
 
+// The window in front: of those up, the one whose activate took effect last,
+// never simply the last opened (a real Mac does not keep spawn order).
 function frontAt(timeline, at) {
-  const up = I.windowsAt(timeline, at);
-  return up.length ? up[up.length - 1] : null;
+  return I.frontAt(timeline, at);
 }
 
 test("set-up's own steps from naming on, the Squire folder, laying Squire down, the speech helper, backup, the health check, the phone and the wait for the session, keep a Squire window on screen at every moment, each naming its activity and showing step N of M", LONG, async (t) => {
@@ -148,8 +150,10 @@ test("set-up's own steps from naming on, the Squire folder, laying Squire down, 
     const until = Math.min(...later, ready.opened);
     const started = doneAt(before);
     const finished = doneAt(`${step} done`);
-    assert.ok(started !== null && finished !== null && own.opened >= started && own.opened <= finished + 999,
-      `${what}: its window must open while set-up runs that step, after "${before}" (${started}) and by the second it records "${step} done" (${finished}); opened ${own.opened}`);
+    // About 3 seconds past the second it records the step done (the
+    // criterion's tolerance), never later.
+    assert.ok(started !== null && finished !== null && own.opened >= started && own.opened <= finished + 3000,
+      `${what}: its window must open while set-up runs that step, after "${before}" (${started}) and within about 3 seconds of the second it records "${step} done" (${finished}); opened ${own.opened}`);
     // Every moment the step runs, from its window's opening to the next
     // step's: the window in front is one of this step's.
     const moments = [own.opened, ...timeline.flatMap((x) => [x.opened, x.closed === null ? null : x.closed + 1])
@@ -226,30 +230,48 @@ test("every window for a step that can run longer than about 10 seconds says how
   assert.deepEqual(duringTools.map((x) => x.title), [], `no window may be drawn while Apple's own tools window is up; drawn: ${show(duringTools)}`);
 });
 
-test("opening Squire again while set-up runs brings a window to the front naming the current step and starts nothing; and when set-up pauses, the paused window takes the progress window's place", LONG, async (t) => {
+// Squire opened again from Finder, as Finder opens an app that is running
+// (installer-world.js openApp: a window carrying the app's name comes
+// forward; with none up and the launched process alive, nothing runs and
+// the launch never checks in; with neither, the app runs afresh). "That
+// window" is the window saying set-up is already running; "to the front" is
+// the front application, never first in the window list; "starts nothing
+// else" is no second set-up.
+test("opening Squire again from Finder while set-up waits at the phone step checks the new launch in, and a window under Squire's own name comes forward within about 3 seconds saying set-up is already running and naming the current step; set-up's asking window stays up and unharmed, its record is as it was and no second set-up starts; and when set-up pauses, the paused window takes the progress window's place", LONG, async (t) => {
   const iw = I.makeInstallerWorld(t);
   const go = path.join(iw.root, 'phone-answered');
-  iw.set({ answers: { [TITLES.phone]: { waitFor: go, then: 'button returned:Done' } } });
+  // The owner reads the notice before answering it, as the phone window.
+  iw.set({ answers: { [TITLES.phone]: { waitFor: go, then: 'button returned:Done' }, [TITLES.cannot]: { afterMs: 4000, then: 'button returned:OK' } } });
   const first = setUp(iw);
   const atPhone = await s.waitFor(() => I.readJsonLines(iw.dialogsFile).some((d) => d.title === TITLES.phone), 200000, 200);
   assert.ok(atPhone, 'set-up must reach the phone step');
   await s.sleep(1000);
+  const asking = titled(I.windowTimeline(iw), TITLES.phone);
   const recordBefore = fs.readFileSync(iw.record, 'utf8');
   const callsBefore = I.readJsonLines(iw.callsFile).length;
-  const opened = Date.now();
-  const second = I.startApp(iw);
-  t.after(() => second.kill());
+  const open = I.openApp(iw);
+  t.after(() => open.kill());
   await s.sleep(6000);
-  const shown = I.windowTimeline(iw).filter((x) => x.opened >= opened);
-  const firstLine = (x) => (x.lines[0] === 'on run argv' ? x.lines[1] : x.lines[0]) || '';
-  assert.ok(shown.some((x) => /phone/i.test(x.text) && STEP_N_OF_M.test(x.text) && /^\s*activate\s*$/i.test(firstLine(x))),
-    `opening Squire again must bring a window to the front (activate first) naming the current step (the phone, step N of M); shown since: ${show(shown)}`);
+  const since = I.launches(iw).filter((l) => l.at >= open.at);
+  assert.deepEqual(since.filter((l) => !l.checkedIn).map((l) => ({ ran: l.ran, by: l.by })), [],
+    `opening Squire again from Finder must reach the app: no launch may be left that never checks in (on a real Mac, the bouncing Dock icon); Finder's open went by clause (${open.clause}); launches since: ${JSON.stringify(since)}`);
+  const timeline = I.windowTimeline(iw);
+  const shown = timeline.filter((x) => x.opened >= open.at);
+  const notice = shown.find((x) => x.named && /already running/i.test(x.text) && STEP_N_OF_M.test(x.text) && /phone/i.test(x.text));
+  assert.ok(notice,
+    `opening Squire again must show a window under Squire's own name saying set-up is already running and naming the current step (the phone, step N of M); shown since: ${JSON.stringify(shown.map((x) => ({ title: x.title, named: x.named, text: (x.text || '').slice(-200) })))}`);
+  assert.ok(notice.activated !== null && notice.activated - open.at <= 3000 && I.frontAt(timeline, notice.activated) === notice,
+    `the notice must come forward, the front application, within about 3 seconds of the open; opened ${notice.opened - open.at} ms and came forward ${notice.activated === null ? 'never' : `${notice.activated - open.at} ms`} after it`);
+  const now = titled(I.windowTimeline(iw), TITLES.phone);
+  assert.ok(asking && now && now.pid === asking.pid && now.closed === null,
+    `set-up's asking window must still be up and unanswered after the second open; before ${asking ? show([asking]) : 'none'}, now ${now ? show([now]) : 'none'}`);
   const newCalls = I.readJsonLines(iw.callsFile).slice(callsBefore).filter((c) => ['curl', 'claude', 'claude-installer', 'xcode-select'].includes(c.cmd));
-  assert.deepEqual(newCalls.map((c) => c.cmd), [], 'the second open must start nothing');
+  assert.deepEqual(newCalls.map((c) => c.cmd), [], 'the second open must start no second set-up');
   assert.equal(fs.readFileSync(iw.record, 'utf8'), recordBefore, 'the second open must leave set-up\'s record as it was');
   fs.writeFileSync(go, '');
-  await first;
-  await second.kill();
+  const done = await first;
+  assert.ok(I.doneSteps(iw).includes('phone'), `the owner's answer to the asking window must still be taken after the second open; ${I.describeRun(done.run)}`);
+  await open.kill();
   // A pause: the paused window opens before the progress window closes.
   const paused = I.makeInstallerWorld(t, { mac: { download: 'fail' } });
   const r = await setUp(paused);
@@ -259,6 +281,34 @@ test("opening Squire again while set-up runs brings a window to the front naming
   assert.ok(before.length >= 1, `a progress window must be up before the pause; ${show(r.timeline)}`);
   assertNoGap(r.timeline, r.timeline[0].opened, p.opened + 500, 'up to the paused window');
   assert.deepEqual(I.windowTimeline(paused).filter((x) => x.closed === null).map((x) => x.title), [], 'no progress window is left on screen after the pause');
+});
+
+test("a second open while set-up runs never starts a second set-up, whichever way it reaches the app, from Finder by the world's rule or as the app run afresh: no second holder of set-up's lock, no download and nothing new in set-up's record", LONG, async (t) => {
+  const iw = I.makeInstallerWorld(t);
+  const go = path.join(iw.root, 'phone-answered');
+  iw.set({ answers: { [TITLES.phone]: { waitFor: go, then: 'button returned:Done' } } });
+  const first = setUp(iw);
+  const atPhone = await s.waitFor(() => I.readJsonLines(iw.dialogsFile).some((d) => d.title === TITLES.phone), 200000, 200);
+  assert.ok(atPhone, 'set-up must reach the phone step');
+  await s.sleep(1000);
+  const holders = I.lockHolders(iw);
+  assert.ok(holders && holders.length >= 1, `set-up must hold its lock while it waits at the phone step; read ${JSON.stringify(holders)}`);
+  for (const [how, open] of [['from Finder', () => I.openApp(iw)], ['run afresh', () => I.launchApp(iw)]]) {
+    const recordBefore = fs.readFileSync(iw.record, 'utf8');
+    const callsBefore = I.readJsonLines(iw.callsFile).length;
+    const o = open();
+    t.after(() => o.kill());
+    await s.sleep(6000);
+    const now = I.lockHolders(iw) || [];
+    assert.deepEqual(now.filter((p) => !holders.includes(p)), [],
+      `${how}: no second process may hold set-up's lock; held before ${JSON.stringify(holders)}, now ${JSON.stringify(now)}`);
+    const started = I.readJsonLines(iw.callsFile).slice(callsBefore).filter((c) => ['curl', 'claude', 'claude-installer', 'xcode-select'].includes(c.cmd));
+    assert.deepEqual(started.map((c) => c.cmd), [], `${how}: nothing may be downloaded or installed`);
+    assert.equal(fs.readFileSync(iw.record, 'utf8'), recordBefore, `${how}: set-up's record must be as it was`);
+    await o.kill();
+  }
+  fs.writeFileSync(go, '');
+  await first;
 });
 
 test("every window set-up shows, from the installer's half and from set-up's own steps, comes to the front (activate first in its script), and the window before the Claude sign-in tells the owner to come back to Squire afterwards", LONG, async (t) => {
@@ -272,6 +322,44 @@ test("every window set-up shows, from the installer's half and from set-up's own
   const login = callsAt(iw, (c) => c.cmd === 'claude' && c.argv[0] === 'auth' && c.argv[1] === 'login')[0];
   const before = [...I.windowsAt(timeline, login.at), timeline.filter((x) => x.opened < login.at).pop()].filter(Boolean);
   assert.ok(before.some((x) => /back to Squire/i.test(x.text)), `the window before the Claude sign-in must tell the owner to come back to Squire afterwards; it said: ${show(before)}`);
+});
+
+// The windows that ask the owner something, each read for a while before it
+// is answered. Under the world's activation model a window's activate takes
+// effect up to the measured bound after it starts, and here set-up's other
+// windows are the slow ones (the bound) and the asking windows quick, so
+// whichever window set-up starts beside an asking window, or leaves to come
+// forward after it, takes the front from it.
+const ASKING = [TITLES.plan, TITLES.name, TITLES.personality, TITLES.phone];
+const READ_MS = 3500;
+
+test("at each step that asks the owner something, the plan, the name, the personality and the phone, with set-up's earlier windows slower to come forward, the asking window is the last of set-up's windows to come forward from its own activation until it is answered, and no other set-up window opens while it waits", LONG, async (t) => {
+  const iw = I.makeInstallerWorld(t);
+  const answers = {};
+  const activation = { default: I.ACTIVATION_BOUND_MS };
+  for (const title of ASKING) {
+    answers[title] = { afterMs: READ_MS, then: I.DEFAULT_ANSWERS[title] };
+    activation[title] = 200;
+  }
+  iw.set({ answers, activation });
+  const { run, timeline } = await setUp(iw);
+  assert.ok(I.doneSteps(iw).includes('phone'), `set-up must run through the phone step; ${I.describeRun(run)}`);
+  const wrong = [];
+  for (const title of ASKING) {
+    const asking = titled(timeline, title, 0);
+    if (!asking) { wrong.push(`${title}: never shown`); continue; }
+    if (asking.activated === null) { wrong.push(`${title}: never came forward while up`); continue; }
+    const answered = asking.closed === null ? Infinity : asking.closed;
+    const words = (x) => ((x.text || '').match(/Step \d+ of \d+[^\n]{0,40}/) || [''])[0];
+    for (const x of timeline) {
+      if (x === asking) continue;
+      const after = x.activations.filter((m) => m > asking.activated && m < answered);
+      if (after.length) wrong.push(`${title}: "${x.title}" (${words(x)}) came forward ${after[0] - asking.activated} ms after it, while it waited`);
+      if (x.opened > asking.opened && x.opened < answered) wrong.push(`${title}: "${x.title}" (${words(x)}) opened while it waited`);
+    }
+  }
+  assert.deepEqual(wrong, [],
+    'every window that asks the owner something must be the last of set-up\'s windows to come forward, from its own activation until it is answered, with no other set-up window opened while it waits');
 });
 
 test('on an Apple silicon Mac that opens Squire under Rosetta, set-up runs itself again as Apple silicon before it downloads anything, and every download is the Apple silicon build', LONG, async (t) => {

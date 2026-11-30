@@ -1,6 +1,6 @@
 {
   "createdAt": "2026-11-27T15:12:39.041Z",
-  "updatedAt": "2026-11-27T19:03:43.155Z",
+  "updatedAt": "2026-11-30T20:04:46.851Z",
   "purpose": "Opens set-up's app as Finder would and reads every window it shows, with its script and the moments it opened and closed, to check that a Squire window naming the current activity and step N of M is on screen at every moment from the first click to the end, says how long a long step usually takes, comes to the front, and that set-up takes the Apple silicon builds on Apple silicon even under Rosetta and the Intel builds on an Intel Mac.",
   "testLevel": "integration",
   "acIds": [
@@ -52,7 +52,7 @@
       "acId": "AC-201-9",
       "description": "opening Squire again brings the current step forward and starts nothing; a pause takes the window's place",
       "status": "pending",
-      "testPointer": "tests/acceptance/set-up-windows.test.js::opening Squire again while set-up runs brings a window to the front naming the current step and starts nothing; and when set-up pauses, the paused window takes the progress window's place"
+      "testPointer": "tests/acceptance/set-up-windows.test.js::opening Squire again from Finder while set-up waits at the phone step checks the new launch in, and a window under Squire's own name comes forward within about 3 seconds saying set-up is already running and naming the current step; set-up's asking window stays up and unharmed, its record is as it was and no second set-up starts; and when set-up pauses, the paused window takes the progress window's place"
     },
     {
       "id": "TC-049-every-set-up-window-comes-to-the-front",
@@ -95,6 +95,20 @@
       "description": "under Rosetta on Apple silicon the speech helper is built for Apple silicon",
       "status": "pending",
       "testPointer": "tests/acceptance/set-up-windows.test.js::under Rosetta on an Apple silicon Mac, the speech helper set-up builds is an Apple silicon build"
+    },
+    {
+      "id": "TC-049-asking-window-last-forward-until-answered",
+      "acId": "AC-201-10",
+      "description": "at each step that asks the owner something, the asking window is the last of set-up's windows to come forward until it is answered",
+      "status": "pending",
+      "testPointer": "tests/acceptance/set-up-windows.test.js::at each step that asks the owner something, the plan, the name, the personality and the phone, with set-up's earlier windows slower to come forward, the asking window is the last of set-up's windows to come forward from its own activation until it is answered, and no other set-up window opens while it waits"
+    },
+    {
+      "id": "TC-049-second-open-never-starts-second-set-up",
+      "acId": "AC-201-9",
+      "description": "a second open while set-up runs never starts a second set-up, whichever way it reaches the app",
+      "status": "pending",
+      "testPointer": "tests/acceptance/set-up-windows.test.js::a second open while set-up runs never starts a second set-up, whichever way it reaches the app, from Finder by the world's rule or as the app run afresh: no second holder of set-up's lock, no download and nothing new in set-up's record"
     }
   ],
   "status": "draft"

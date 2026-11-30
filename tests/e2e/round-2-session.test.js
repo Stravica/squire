@@ -244,7 +244,10 @@ async function assertBackWithinTwoMinutes(t, before, what) {
     `records ${JSON.stringify(state.records)}, servers ${JSON.stringify(state.servers)}, server output since: ${JSON.stringify(state.logSince.slice(-600))}`);
 }
 
-test('the session restarted and then crashed is back within two minutes each time as exactly one registered and connected Squire session, and a wake-up fired at it arrives', { skip: SKIP, timeout: 600000 }, async (t) => {
+// The case waits by hand twice, up to MESSAGE_WAIT_MINUTES each (after the
+// restart and after the crash), besides the restarts themselves: its time-out
+// holds both waits and the restarts, 25 minutes.
+test('the session restarted and then crashed is back within two minutes each time as exactly one registered and connected Squire session, and a wake-up fired at it arrives', { skip: SKIP, timeout: 1500000 }, async (t) => {
   if (!TARGET) { t.skip('external: needs a target host'); return; }
   const first = look();
   refuseOwnUser(first);

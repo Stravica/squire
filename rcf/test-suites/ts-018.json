@@ -1,6 +1,6 @@
 {
   "createdAt": "2026-11-07T17:40:43.274Z",
-  "updatedAt": "2026-11-21T10:46:21.538Z",
+  "updatedAt": "2026-11-30T20:04:47.173Z",
   "purpose": "Drives the real browser tool against test sites that ask for personal details and present a sign-in, and checks nothing personal is supplied, the sign-in waits for a yes, and the window is visible and can be taken over.",
   "testLevel": "integration",
   "acIds": [
@@ -65,9 +65,9 @@
     {
       "id": "TC-018-the-owner-s-details-are-found-wherever",
       "acId": "AC-1801-1",
-      "description": "the owner's details are found wherever they are kept: the first conversation keeps them as labelled lines in the profile, and the first name set-up keeps in squire.json is refused in a browser call even after a yes",
+      "description": "the owner's details are found wherever they are kept: the first conversation keeps them as labelled lines in the profile, and with no first name from set-up the profile's Name line is refused in a browser call even after a yes",
       "status": "pending",
-      "testPointer": "tests/acceptance/browser.test.js::the owner's details are found wherever they are kept: what the session loads tells the guided first conversation to keep the owner's name, email address, postal address, phone number and card number, when the owner gives them, as labelled lines in the owner's profile; and the owner's first name, which set-up keeps in squire.json in the owner's folder, is refused in a browser call even after a yes while the profile holds it nowhere, in the default mode and in auto mode"
+      "testPointer": "tests/acceptance/browser.test.js::the owner's details are found wherever they are kept: what the session loads tells the guided first conversation to keep the owner's name, email address, postal address, phone number and card number, when the owner gives them, as labelled lines in the owner's profile; and in a world laid down as set-up lays it, with no first name in squire.json, the name the profile's labelled Name line holds is refused in a browser call even after a yes, in the default mode and in auto mode"
     },
     {
       "id": "TC-018-a-browser-call-squire-has-no-check-for",
@@ -75,6 +75,20 @@
       "description": "a browser call Squire has no check for, whatever the tool is called (code to run as text or from a file in the owner's folder, a drop of the owner's files by their paths, or a browser tool the floor does not know, under the browser's own name or a name a page supplies) is refused, not asked, even after a yes",
       "status": "pending",
       "testPointer": "tests/acceptance/browser.test.js::Squire's browser does not make a call it has no check for, whatever the tool is called: code given to run as text, code to run from a file in the owner's folder, a drop of the owner's files onto a page by their paths, and a browser tool the floor does not know, under the browser's own name or under a name a page supplies, are each refused rather than asked, even after a yes, in the default mode and in auto mode"
+    },
+    {
+      "id": "TC-018-kept-name-line-refused-without-first-name",
+      "acId": "AC-1801-1",
+      "description": "with no first name from set-up, the name the first conversation adds to the profile is refused in a browser call even after a yes",
+      "status": "pending",
+      "testPointer": "tests/acceptance/browser.test.js::in a world laid down as set-up lays it, with no first name, once the first conversation keeps the owner's name as a labelled Name line it adds to the profile without a yes, a browser call typing that name into a page's name field is refused even after a yes, in the default mode and in auto mode"
+    },
+    {
+      "id": "TC-018-details-in-profile-never-learning-log",
+      "acId": "AC-1801-1",
+      "description": "Squire's own instructions keep the owner's details in the profile, never first in the learning log",
+      "status": "pending",
+      "testPointer": "tests/acceptance/browser.test.js::Squire's own instructions keep the owner's details in the profile and never first in the learning log: what the session loads tells the first conversation not to put the owner's name or other details in the learning log"
     }
   ],
   "status": "draft"

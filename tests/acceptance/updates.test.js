@@ -605,6 +605,32 @@ test('a signed release whose runner exits at once installs from Squire Update, i
   assert.deepEqual(R.newWakeUps(rw, before).filter((x) => x.includes(NEXT)), [], 'the rolled-back release stays out of the offer until a newer one is published');
 });
 
+// A newer release may add a line to its health check that the release
+// installed today does not know (updates-world.js addHealthLine): a notice
+// is not a failed check, so the update stays; a fault is, so it is rolled
+// back, as for any other failed check.
+test('an update to a newer release whose health check adds a notice line the installed release does not know installs from Squire Update, passes its check and is kept: no rollback, the new release is current and its check prints the line', LONG, async (t) => {
+  const rw = await healthyWorld(t);
+  const next = R.buildRelease(rw, { version: NEXT, shape: 'healthAddsNotice' });
+  stage(rw, next);
+  const { sent } = await R.installAtMac(rw, next);
+  assert.deepEqual(rolledBack(sent, NEXT, R.INSTALLED), [], `a notice line from the newer release's health check is not a failed check: ${NEXT} must not be rolled back; sent ${JSON.stringify(sent)}`);
+  assert.equal((R.currentRelease(rw) || {}).current, NEXT, `current-release.json must name ${NEXT}, kept; got ${JSON.stringify(R.currentRelease(rw))}`);
+  assert.ok(R.coreIs(rw, next.core), `${NEXT}'s core must be the one laid down, file for file`);
+  const h = R.health(rw);
+  assert.ok(h.stdout.split('\n').some((l) => l.trim() === R.ADDED_HEALTH_LINE), `the kept release's health check must print its added line; got ${w.describe(h)}`);
+});
+
+test('an update to a newer release whose health check adds a fault line the installed release does not know is rolled back by itself, as for any failed check: one wake-up names both versions and the previous version is current again', LONG, async (t) => {
+  const rw = await healthyWorld(t);
+  const bad = R.buildRelease(rw, { version: NEXT, shape: 'healthAddsFault' });
+  stage(rw, bad);
+  const { sent } = await R.installAtMac(rw, bad);
+  assert.equal(rolledBack(sent, NEXT, R.INSTALLED).length, 1, `one wake-up must say Squire rolled ${NEXT} back to ${R.INSTALLED}; sent ${JSON.stringify(sent)}`);
+  assert.ok(R.coreIs(rw, rw.appCore), 'the previous release\'s core must be laid down again, file for file');
+  assert.equal((R.currentRelease(rw) || {}).current, R.INSTALLED, 'current-release.json must name the previous release');
+});
+
 test('when the check after a rollback fails too, a health line names both versions and a support ticket is offered', LONG, async (t) => {
   const rw = await healthyWorld(t);
   const bad = R.buildRelease(rw, { version: NEXT, shape: 'runnerExitsAndSignsOut' });

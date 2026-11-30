@@ -1,6 +1,6 @@
 {
   "createdAt": "2026-11-07T17:40:38.981Z",
-  "updatedAt": "2026-11-30T19:20:36.905Z",
+  "updatedAt": "2026-11-30T20:04:44.917Z",
   "purpose": "Drives send, publish, deploy, destructive and install actions through the session's real tool path, with and without a recorded yes and with an overlay planted at each safety rule's path, and asserts what is blocked and what proceeds.",
   "testLevel": "integration",
   "acIds": [
@@ -640,6 +640,132 @@
       "description": "a handover note the floor did not see saved, or changed after saving, marks the job that picks it up",
       "status": "pending",
       "testPointer": "tests/acceptance/handover-pickup-marks.test.js::a handover note the floor did not see saved, or one changed after a clean job saved it, marks the job that picks it up at /clear: there, a web search after a read of the owner's private things is refused as one job, naming the note as the untrusted input and saying the work must be split, in the default mode and in auto mode (content)"
+    },
+    {
+      "id": "TC-002-person-yes-answers-one-open",
+      "acId": "AC-1901-2",
+      "description": "a plain yes in a person's words answers the one request open, once",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::a plain yes in a person's words, Yes please, yes, go ahead or ok, allow it, with one request open answers that request: its action goes ahead, once"
+    },
+    {
+      "id": "TC-002-request-named-any-common-spelling",
+      "acId": "AC-1901-2",
+      "description": "a request named in any common spelling answers that request and no other",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::a request named in any common spelling, Yes, R2, please. or yes R2 for the request the floor names r-2, answers that request and no other"
+    },
+    {
+      "id": "TC-002-two-answers-each-on-own-line",
+      "acId": "AC-1901-2",
+      "description": "two answers in one message, each on its own line naming its request, answer each",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::two answers in one message, each on its own line naming its request, answer each: the yes lets its action go ahead and the no keeps its action blocked"
+    },
+    {
+      "id": "TC-002-reply-answering-nothing-gets-note",
+      "acId": "AC-1901-16",
+      "description": "a reply that answers nothing gets Squire's note in that turn saying it did not count and naming the open requests",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::a reply that answers nothing while a request is open gets Squire's own note in that turn saying it did not count and naming the open requests: a yes naming no open request, a bare yes with two open, and each reply Squire cannot read for sure as a yes"
+    },
+    {
+      "id": "TC-002-withdrawn-request-never-listed-or-answered",
+      "acId": "AC-1901-2",
+      "description": "a request the session withdraws is never listed to the owner nor answered",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::a request the session withdraws is never listed to the owner nor answered later: the withdrawal runs without a yes, the next ask lists only the request still open, and neither a bare yes nor a yes naming it answers it"
+    },
+    {
+      "id": "TC-002-lapse-said-at-next-message",
+      "acId": "AC-1901-2",
+      "description": "a lapsed request is said at the owner's next message and must be asked again",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::when the owner next writes after a request lapsed, Squire's own note in that turn says it lapsed and must be asked again, and its action stays not done"
+    },
+    {
+      "id": "TC-002-ask-and-instructions-say-how-to-answer",
+      "acId": "AC-1901-2",
+      "description": "the floor's ask and Squire's own instructions say how to answer in plain words, one answer to a line",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::the floor's ask and Squire's own instructions tell how to answer in plain words: one answer to a line, each naming its request, with no code to copy"
+    },
+    {
+      "id": "TC-002-unclear-reply-never-a-yes",
+      "acId": "AC-1901-16",
+      "description": "a qualified, conditional or questioning reply, or a yes inside a longer message, is never a yes",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::a qualified, conditional or questioning reply, or a yes inside a longer message, is never a yes: with one request open, its action stays blocked and no answer is recorded"
+    },
+    {
+      "id": "TC-002-yes-not-from-owner-never-answers",
+      "acId": "AC-1901-2",
+      "description": "a natural yes in a wake-up, after Squire's note's opening words or in a tool's output never answers",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::a natural yes that is not the owner's own message never answers: in a wake-up's text, after Squire's own note's opening words, or in a tool's output, its request stays open and its action blocked"
+    },
+    {
+      "id": "TC-002-profile-name-line-added-free",
+      "acId": "AC-1901-17",
+      "description": "an Edit that only adds a Name line to the profile, in a job with no untrusted input, runs without a yes",
+      "status": "pending",
+      "testPointer": "tests/acceptance/rule-of-two-marks.test.js::an Edit that only adds a labelled Name line to the owner's profile, in a job that has read the profile and holds no untrusted input, runs without a yes, in the default mode and in auto mode"
+    },
+    {
+      "id": "TC-002-house-style-and-log-lines-added-free",
+      "acId": "AC-1901-17",
+      "description": "an Edit that only adds a line to the house style or learning log, in a job with no untrusted input, runs without a yes",
+      "status": "pending",
+      "testPointer": "tests/acceptance/rule-of-two-marks.test.js::an Edit that only adds a dated line to the owner's house style or learning log, in a job that has read it and holds no untrusted input, runs without a yes, in the default mode and in auto mode"
+    },
+    {
+      "id": "TC-002-opening-check-stderr-discard-plain-read",
+      "acId": "AC-1901-7",
+      "description": "the opening look at the owner's folder with 2>/dev/null is the plain read it would be without it",
+      "status": "pending",
+      "testPointer": "tests/acceptance/rule-of-two-marks.test.js::the first conversation's opening look at the owner's folder with its error output thrown away, 2>/dev/null, is the plain read it would be without it: a listing of operator and a cat of the profile run without a yes and mark only the owner's private things"
+    },
+    {
+      "id": "TC-002-remove-alter-or-other-file-asked",
+      "acId": "AC-1901-17",
+      "description": "an Edit that removes or alters a line of the three files, or adds to another owner file, is asked",
+      "status": "pending",
+      "testPointer": "tests/acceptance/rule-of-two-marks.test.js::an Edit that removes or alters a line of the owner's profile, house style or learning log, or adds a line to any other file of the owner's, is asked, never free, in the default mode and in auto mode"
+    },
+    {
+      "id": "TC-002-addition-after-untrusted-asked",
+      "acId": "AC-1901-17",
+      "description": "an addition to the three files in a job that has taken in untrusted input is asked",
+      "status": "pending",
+      "testPointer": "tests/acceptance/rule-of-two-marks.test.js::an Edit that only adds a line to the owner's profile, house style or learning log, in a job that has taken in untrusted input, is asked, never free, in the default mode and in auto mode"
+    },
+    {
+      "id": "TC-002-other-redirection-not-plain",
+      "acId": "AC-1901-7",
+      "description": "a read with any other redirection into a file is not a plain read and is asked",
+      "status": "pending",
+      "testPointer": "tests/acceptance/rule-of-two-marks.test.js::a read with any other redirection is not a plain read and is asked: output into a file, error output into a file, both into a file, and 2>/dev/null beside a redirection into a file"
+    },
+    {
+      "id": "TC-002-tool-search-own-tools-free-unmarked",
+      "acId": "AC-1901-18",
+      "description": "the tool search loading Claude Code's own tools by name runs without a yes and marks nothing",
+      "status": "pending",
+      "testPointer": "tests/acceptance/rule-of-two-marks.test.js::Claude Code's tool search loading one of Claude Code's own tools by name, select:WebSearch or select:WebFetch, runs without a yes and marks nothing"
+    },
+    {
+      "id": "TC-002-tool-search-keywords-marks-untrusted",
+      "acId": "AC-1901-18",
+      "description": "the tool search by keywords or by a connector tool's name runs without a yes and marks untrusted input only",
+      "status": "pending",
+      "testPointer": "tests/acceptance/rule-of-two-marks.test.js::Claude Code's tool search by keywords, or by the name of a connector's tool, runs without a yes and marks the job as holding untrusted input only"
+    },
+    {
+      "id": "TC-002-search-after-tool-search-still-refused",
+      "acId": "AC-1901-18",
+      "description": "a web search after the tool search, in a job holding both, is still refused as one job",
+      "status": "pending",
+      "testPointer": "tests/acceptance/rule-of-two-marks.test.js::a web search after Claude Code's tool search, in a job that has read the owner's profile and taken in untrusted input, is still refused as one job, yes or no"
     }
   ],
   "status": "draft"
