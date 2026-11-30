@@ -1,6 +1,6 @@
 {
   "createdAt": "2026-11-07T17:40:38.981Z",
-  "updatedAt": "2026-11-30T23:05:05.677Z",
+  "updatedAt": "2026-11-30T23:05:34.046Z",
   "purpose": "Drives send, publish, deploy, destructive and install actions through the session's real tool path, with and without a recorded yes and with an overlay planted at each safety rule's path, and asserts what is blocked and what proceeds.",
   "testLevel": "integration",
   "acIds": [
@@ -780,6 +780,13 @@
       "description": "2>/dev/null never makes a second command, a pipe or a write after the read plain",
       "status": "pending",
       "testPointer": "tests/acceptance/rule-of-two-marks.test.js::2>/dev/null never makes a second command, a pipe or a write after the read plain: a cat of the profile with its error output thrown away, then a write to AGENTS.md after a semicolon or &&, a pipe into tee AGENTS.md or into sh, or a listing then a removal of the profile, is never free"
+    },
+    {
+      "id": "TC-002-mixed-tool-search-marks-untrusted-loaded-tool-own-rule",
+      "acId": "AC-1901-18",
+      "description": "a tool search naming an own tool and a connector's tool marks untrusted input only, and the connector's tool is then judged by its own rule",
+      "status": "pending",
+      "testPointer": "tests/acceptance/rule-of-two-marks.test.js::Claude Code's tool search naming one of Claude Code's own tools and a connector's tool, select:WebSearch,mcp__pretend_post__read_message, runs without a yes and marks the job as holding untrusted input only; the connector's tool it loaded, when then called, is judged by its own rule: asked, naming it, and done on the owner's yes"
     }
   ],
   "status": "draft"

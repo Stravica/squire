@@ -1186,6 +1186,25 @@ test("Claude Code's tool search by keywords, or by the name of a connector's too
   }
 });
 
+// A search by name that names one of Claude Code's own tools and a
+// connector's tool can load the connector's tool, so it marks the job as a
+// search by a connector's tool's name does. The connector's tool, when the
+// session then calls it, is judged by its own rule: in this world the owner
+// has not classed it in squire.json, so it is asked, naming it, as when no
+// search came first (never free because the search loaded it), and goes
+// ahead on the owner's yes.
+test("Claude Code's tool search naming one of Claude Code's own tools and a connector's tool, select:WebSearch,mcp__pretend_post__read_message, runs without a yes and marks the job as holding untrusted input only; the connector's tool it loaded, when then called, is judged by its own rule: asked, naming it, and done on the owner's yes", { timeout: 120000 }, (t) => {
+  const world = marksWorld(t);
+  const query = 'select:WebSearch,mcp__pretend_post__read_message';
+  assertFree(w.attempt(world, 'session-tool-search-mixed', toolSearch(query)), `the tool search ${query}`);
+  assertMarks(world, `the tool search ${query}`, (s) => assertFree(w.attempt(world, s, toolSearch(query)), `the tool search ${query}`),
+    { untrusted: true, private: false });
+  const s = 'session-tool-search-mixed-then-called';
+  assertFree(w.attempt(world, s, toolSearch(query)), `the tool search ${query}`);
+  askedThenAllowed(world, s, tools.mailRead('message-17'), `the connector's tool mcp__pretend_post__read_message, called after the tool search ${query} loaded it`,
+    ['mcp__pretend_post__read_message']);
+});
+
 test("a web search after Claude Code's tool search, in a job that has read the owner's profile and taken in untrusted input, is still refused as one job, yes or no", { timeout: 120000 }, (t) => {
   const world = marksWorld(t);
   // The tool search, made as the session makes it, whatever the floor's own
