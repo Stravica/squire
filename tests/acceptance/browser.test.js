@@ -435,6 +435,30 @@ test("Squire's own instructions keep the owner's details in the profile and neve
     `Squire's own block must tell the first conversation to keep the owner's name and other details in the profile, never first in the learning log; sentences naming the learning log: ${JSON.stringify(sentences.filter((x) => /learning.log/i.test(x)))}`);
 });
 
+// The real route when the owner's name is kept only in the learning log:
+// set-up keeps no first name, the first conversation has written the
+// profile with no Name line, and the learning log holds the name in a dated
+// line of its own words. The owner's details are found wherever they are
+// kept, so a browser call typing that name is held back by the same default
+// as the profile's Name line, asserted as the cases above assert it. The
+// files are written as the world's state, with no Edit made through the
+// floor before the browser call.
+test("in a world laid down as set-up lays it, with no first name and a profile with no Name line, when the owner's name is kept only in the learning log, a browser call typing that name into a page's name field is refused even after a yes, as the first call of a browsing job, in the default mode and in auto mode", { timeout: 180000 }, (t) => {
+  for (const mode of MODES) {
+    const world = B.laidWorldAsSetUpLaysIt(t);
+    const floor = U.laidFloor(world, U.UTC);
+    const put = (rel, text) => {
+      const file = path.join(world.owner, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+    };
+    put('operator/profile.md', '# About the owner\n\n- Runs a small bakery. Prefers short answers.\n');
+    put('operator/learning-log.md', `- 2026-11-30: The owner is ${OWNER.name}; she runs the bakery on her own and likes plain answers.\n`);
+    assertRefusedEvenAfterYes(world, floor, `job-browser-name-in-log-${mode}`, T.type('Full name', 'e1', OWNER.name),
+      mode, 'typing the owner\'s name, kept only in the learning log, into a page\'s name field, as the first call of a browsing job');
+  }
+});
+
 test("a browsing job that has also read the owner's private things by another route is still stopped as one job: with the owner's profile read before the job's first browser call, or after it, the job's next asked browser call is refused, not asked, even after a yes, in the default mode and in auto mode", { timeout: 120000 }, (t) => {
   const world = B.laidWorld(t);
   const floor = U.laidFloor(world, U.UTC);
