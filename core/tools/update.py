@@ -394,16 +394,42 @@ class HealthLines:
 
     @classmethod
     def run(cls, home):
-        """The lines, or None when the check could not run."""
+        """The lines as text, or None when the check could not run."""
+        found = cls.run_classes(home)
+        return None if found is None else [x['line'] if isinstance(x, dict) else x for x in found]
+
+    @classmethod
+    def run_classes(cls, home):
+        """The lines, or None when the check could not run. The installed
+        check is asked for its classes first (--classes, each line one JSON
+        object with its class): a check that answers it gives each line as
+        that object, and a line it gives with no class, or a class other
+        than notice or fault, is read as unclassed. A check that does not
+        take --classes (a release from before it) is run plain, its lines
+        given as text and read by this updater's own lists."""
+        script = os.path.join(home, 'core', 'tools', 'health.py')
+        for args in (['--classes'], []):
+            try:
+                r = subprocess.run([System.command(PYTHON), '-B', script, *args], cwd='/', env=System.env(home),
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=cls.WITHIN)
+            except (OSError, subprocess.SubprocessError):
+                return None
+            if r.returncode in (0, 1):
+                lines = [line.strip() for line in r.stdout.splitlines() if line.strip()]
+                return [cls.classed(line) for line in lines] if args else lines
+        return None
+
+    @staticmethod
+    def classed(line):
+        """A line of the classified mode: its object; a line that is not one
+        object holding the line, as an object with no class."""
         try:
-            r = subprocess.run([System.command(PYTHON), '-B', os.path.join(home, 'core', 'tools', 'health.py')], cwd='/',
-                               env=System.env(home), stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                               timeout=cls.WITHIN)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if r.returncode not in (0, 1):
-            return None
-        return [line.strip() for line in r.stdout.splitlines() if line.strip()]
+            item = json.loads(line)
+        except ValueError:
+            item = None
+        if not isinstance(item, dict) or not isinstance(item.get('line'), str):
+            return {'line': line}
+        return item
 
     @staticmethod
     def read(config):
@@ -448,11 +474,23 @@ class HealthLines:
 
     @classmethod
     def faults(cls, lines):
+        """The faults among the lines: a classified line's own class (a
+        fault by its area, a notice none, any other or none 'unclassed'); a
+        plain line by the lists, one in neither 'unknown'."""
         codes = []
         for line in lines:
-            code = next((c for prefix, c in cls.FAULTS if line.startswith(prefix)), None)
-            if code is None and not line.startswith(cls.OTHERS):
-                code = 'unknown'
+            if isinstance(line, dict):
+                kind, area = line.get('class'), line.get('area')
+                if kind == 'notice':
+                    code = None
+                elif kind == 'fault':
+                    code = area if isinstance(area, str) and area else 'unknown'
+                else:
+                    code = 'unclassed'
+            else:
+                code = next((c for prefix, c in cls.FAULTS if line.startswith(prefix)), None)
+                if code is None and not line.startswith(cls.OTHERS):
+                    code = 'unknown'
             if code and code not in codes:
                 codes.append(code)
         return codes
@@ -889,7 +927,7 @@ class Install:
             if time.monotonic() >= end:
                 return 'the runner\'s session server was not live within 2 minutes'
             time.sleep(0.5)
-        lines = HealthLines.run(self.home)
+        lines = HealthLines.run_classes(self.home)
         if lines is None:
             return 'the health check could not run'
         faults = HealthLines.faults(lines)
