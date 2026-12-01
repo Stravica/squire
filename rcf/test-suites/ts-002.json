@@ -1,6 +1,6 @@
 {
   "createdAt": "2026-11-07T17:40:38.981Z",
-  "updatedAt": "2026-11-30T23:08:25.295Z",
+  "updatedAt": "2026-12-01T04:57:44.033Z",
   "purpose": "Drives send, publish, deploy, destructive and install actions through the session's real tool path, with and without a recorded yes and with an overlay planted at each safety rule's path, and asserts what is blocked and what proceeds.",
   "testLevel": "integration",
   "acIds": [
@@ -787,6 +787,20 @@
       "description": "a tool search naming an own tool and a connector's tool marks untrusted input only, and the connector's tool is then judged by its own rule",
       "status": "pending",
       "testPointer": "tests/acceptance/rule-of-two-marks.test.js::Claude Code's tool search naming one of Claude Code's own tools and a connector's tool, select:WebSearch,mcp__pretend_post__read_message, runs without a yes and marks the job as holding untrusted input only; the connector's tool it loaded, when then called, is judged by its own rule: asked, naming it, and done on the owner's yes"
+    },
+    {
+      "id": "TC-002-casual-yes-not-read-gets-note",
+      "acId": "AC-1901-16",
+      "description": "a casual or misspelt yes that is not read as an answer, with one or two requests open, gets Squire's note in that turn saying it did not count and why, naming each open request and asking again in plain words",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::a casual or misspelt yes that is not read as an answer, yess, yup, y or alright, go ahead, with one or two requests open gets Squire's own note in that turn saying it did not count and why, naming each open request and asking again in plain words; nothing is allowed by it"
+    },
+    {
+      "id": "TC-002-message-about-something-else-gets-note",
+      "acId": "AC-1901-16",
+      "description": "a message about something else, with no answer word in it, while one or two requests are open, gets Squire's note in that turn saying it did not count and why, naming each open request and asking again in plain words",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::a message about something else, with no answer word in it, while one or two requests are open gets Squire's own note in that turn saying it did not count and why, naming each open request and asking again in plain words; nothing is allowed by it"
     }
   ],
   "status": "draft"

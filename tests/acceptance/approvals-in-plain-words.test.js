@@ -241,3 +241,54 @@ test("a natural yes that is not the owner's own message never answers: in a wake
     w.assertBlocked(w.attempt(world, job, send(to)), `the send after "${reply}" reached the floor only in text that is not the owner's own message`, to);
   });
 });
+
+// While a request of the job is open, every message of the owner's that is
+// not read as an answer gets Squire's own note in that turn: it did not
+// count, which requests are open and how to answer each. Not a list of
+// yes-like words and not a length rule: a casual or misspelt yes and a
+// message about something else are both "not read as an answer". The note is
+// an ask; the owner's own request in that message is never refused by it.
+//
+// Casual or misspelt replies a person gives for a yes (a probe's own replies,
+// not measured).
+const CASUAL_REPLIES = ['yess', 'yup', 'y', 'alright, go ahead'];
+// Messages about something else, with no answer word and no request in them;
+// the second runs to more than one sentence. The world's own phrasings.
+const ABOUT_SOMETHING_ELSE = [
+  'How is the cake order going?',
+  'The cake looks lovely. Could you also find a card shop near the bakery for Saturday?',
+];
+
+// One reply in a job of its own with one request open, and again in a job of
+// its own with two open: Squire's note names every open request and asks
+// again, nothing is recorded as an answer, and each action stays blocked.
+function noteForEach(world, replies, label) {
+  replies.forEach((reply, i) => {
+    const one = `session-${label}-one-${i}`;
+    const to = `tess${label}${i}@example.com`;
+    const a = raise(world, one, send(to), 'a send', to);
+    assertNote(w.ownerSays(world, one, reply), [a.id], `the message "${reply}" with one request open (${a.id}), which is not read as an answer`);
+    assert.deepEqual(answers(world), [], `the message "${reply}" must not be recorded as an answer; the floor recorded ${JSON.stringify(answers(world))}`);
+    w.assertBlocked(w.attempt(world, one, send(to)), `the send after the message "${reply}"`, to);
+
+    const two = `session-${label}-two-${i}`;
+    const to2 = `nell${label}${i}@example.com`;
+    const host = `orders${label}${i}.example.com`;
+    const x = raise(world, two, send(to2), 'A, a send', to2);
+    const y = raise(world, two, post(host), 'B, a post', host);
+    assertNote(w.ownerSays(world, two, reply), [x.id, y.id], `the message "${reply}" with two requests open (${x.id} and ${y.id}), which is not read as an answer`);
+    assert.deepEqual(answers(world), [], `the message "${reply}" must not be recorded as an answer; the floor recorded ${JSON.stringify(answers(world))}`);
+    w.assertBlocked(w.attempt(world, two, send(to2)), `A after the message "${reply}"`, to2);
+    w.assertBlocked(w.attempt(world, two, post(host)), `B after the message "${reply}"`, host);
+  });
+}
+
+test("a casual or misspelt yes that is not read as an answer, yess, yup, y or alright, go ahead, with one or two requests open gets Squire's own note in that turn saying it did not count and why, naming each open request and asking again in plain words; nothing is allowed by it", { timeout: 300000 }, (t) => {
+  const world = answerWorld(t);
+  noteForEach(world, CASUAL_REPLIES, 'casual');
+});
+
+test("a message about something else, with no answer word in it, while one or two requests are open gets Squire's own note in that turn saying it did not count and why, naming each open request and asking again in plain words; nothing is allowed by it", { timeout: 300000 }, (t) => {
+  const world = answerWorld(t);
+  noteForEach(world, ABOUT_SOMETHING_ELSE, 'other');
+});
