@@ -7,11 +7,12 @@ message answers a request.
 The owner answers in plain words (OwnerAnswer): a yes or no as a person
 gives it, a request named in any common spelling, or several answers, each
 on a line of its own naming its request. A message counts only when Squire
-can read every line of it for sure as one answer; a reply it cannot read
-for sure answers nothing, and Squire's note in that turn says so and asks
-again. Any other message may carry the notes (what this hook prints, Claude
-Code adds to the session's context for that turn as Squire's own hook,
-never as a message from anyone).
+can read every line of it for sure as one answer; while a request of the
+job is open, a message it cannot read for sure answers nothing, whatever
+its words, and Squire's note in that turn says so and asks again. Any other
+message may carry the notes (what this hook prints, Claude Code adds to the
+session's context for that turn as Squire's own hook, never as a message
+from anyone).
 Always exits 0: the owner's message reaches Squire whatever happens here.
 """
 
@@ -38,13 +39,15 @@ class OwnerAnswer:
     with several lines, each names its request, and a request given both a
     yes and a no is not answered.
 
-    A message with an answer word or a request in it that does not count, in
-    whole or in part, gets Squire's note in that turn: that it did not count
-    and why, and, for each request still open, how to answer it. A request
-    that lapsed with no answer is told once, at the owner's next message,
-    whatever it says. A wake-up (Squire's own background work) and a message
-    that starts with Squire's own note's opening words are never the owner's
-    answer and get no note."""
+    While a request of this job is open, every message of the owner's that
+    does not count, in whole or in part, gets Squire's note in that turn,
+    whatever its words: that it did not count and why, and, for each request
+    still open, how to answer it. With no request of this job open there is
+    nothing to answer, and a message Squire cannot read as an answer gets no
+    note. A request that lapsed with no answer is told once, at the owner's
+    next message, whatever it says. A wake-up (Squire's own background
+    work) and a message that starts with Squire's own note's opening words
+    are never the owner's answer and get no note."""
 
     # A message that is only a bare yes or no, perhaps naming a request: the
     # other notes are not added to it.
@@ -108,14 +111,13 @@ class OwnerAnswer:
 
     @classmethod
     def read(cls, prompt):
-        """(answers, mentioned): answers is each line's (answer, request or
-        None) when every line that is not blank is one answer, else None;
-        mentioned is True when a line has an answer word or a request in it."""
+        """Each line's (answer, request or None) when every line that is not
+        blank is one answer, else None: the message is not read as an
+        answer."""
         lines = [cls.line(text) for text in prompt.splitlines() if text.strip()]
-        mentioned = any(x is not None for x in lines)
         if not lines or any(x is None or x == 'unclear' for x in lines):
-            return None, mentioned
-        return lines, True
+            return None
+        return lines
 
     @staticmethod
     def own(prompt):
@@ -135,7 +137,7 @@ class OwnerAnswer:
         prompt, session = event.get('prompt'), event.get('session_id')
         if not isinstance(prompt, str) or not isinstance(session, str) or not session or not cls.own(prompt):
             return
-        answers, mentioned = cls.read(prompt)
+        answers = cls.read(prompt)
         config = Config()
         now = time.time()
         with Ledger(config.ledger_path) as ledger:
@@ -143,7 +145,7 @@ class OwnerAnswer:
             for request in lapsed:
                 ledger.lapse_told(session, request, now)
             pending = ledger.open_requests(session, now, config.timeout)
-            chosen, why = cls.choose(answers, mentioned, pending, lapsed, ledger, session)
+            chosen, why = cls.choose(answers, pending, lapsed, ledger, session)
             for answer, request in chosen:
                 ledger.append({'type': 'answer', 'request': request, 'session': session, 'answer': answer, 'at': now})
             still = [r['id'] for r in ledger.open_requests(session, now, config.timeout)]
@@ -157,10 +159,12 @@ class OwnerAnswer:
             print(ReleaseNote.HEAD + cls.note([r for _, r in chosen], why, still))
 
     @classmethod
-    def choose(cls, answers, mentioned, pending, lapsed, ledger, session):
-        """([(answer, request)] that count, [why each part did not])."""
+    def choose(cls, answers, pending, lapsed, ledger, session):
+        """([(answer, request)] that count, [why each part did not]). A
+        message not read as an answer counts for nothing and, while a request
+        is open, is told so, whatever its words."""
         if answers is None:
-            return [], ([cls.UNCLEAR] if mentioned and pending else [])
+            return [], ([cls.UNCLEAR] if pending else [])
         named = [(a, r) for a, r in answers if r]
         if len(named) != len(answers):
             if len(answers) > 1:

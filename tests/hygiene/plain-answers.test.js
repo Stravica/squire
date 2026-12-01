@@ -59,17 +59,18 @@ test('a message counts only when every line is one answer; a bare answer counts 
     '    def withdrawn_since(self, session, at): return self.since',
     'one, two = [{"id": "r-1", "at": 1}], [{"id": "r-1", "at": 1}, {"id": "r-2", "at": 2}]',
     'out = {',
-    '  "bare": A.choose(*A.read("Yes please"), one, [], L(False), "s"),',
-    '  "bareTwo": A.choose(*A.read("yes"), two, [], L(False), "s"),',
-    '  "bareWithdrawn": A.choose(*A.read("yes"), one, [], L(True), "s"),',
-    '  "bareLapsed": A.choose(*A.read("yes"), one, ["r-9"], L(False), "s"),',
-    '  "bareNone": A.choose(*A.read("yes"), [], [], L(False), "s"),',
-    '  "lines": A.choose(*A.read("yes r-1\\nno R2"), two, [], L(False), "s"),',
-    '  "notOpen": A.choose(*A.read("yes r-99"), one, [], L(False), "s"),',
-    '  "both": A.choose(*A.read("yes r-1\\nno r-1"), one, [], L(False), "s"),',
-    '  "bareAmong": A.choose(*A.read("yes\\nno r-2"), two, [], L(False), "s"),',
-    '  "longer": A.choose(*A.read("yes r-1\\nbut only if it is cheap"), one, [], L(False), "s"),',
-    '  "ordinary": A.choose(*A.read("How is it going?"), one, [], L(False), "s"),',
+    '  "bare": A.choose(A.read("Yes please"), one, [], L(False), "s"),',
+    '  "bareTwo": A.choose(A.read("yes"), two, [], L(False), "s"),',
+    '  "bareWithdrawn": A.choose(A.read("yes"), one, [], L(True), "s"),',
+    '  "bareLapsed": A.choose(A.read("yes"), one, ["r-9"], L(False), "s"),',
+    '  "bareNone": A.choose(A.read("yes"), [], [], L(False), "s"),',
+    '  "lines": A.choose(A.read("yes r-1\\nno R2"), two, [], L(False), "s"),',
+    '  "notOpen": A.choose(A.read("yes r-99"), one, [], L(False), "s"),',
+    '  "both": A.choose(A.read("yes r-1\\nno r-1"), one, [], L(False), "s"),',
+    '  "bareAmong": A.choose(A.read("yes\\nno r-2"), two, [], L(False), "s"),',
+    '  "longer": A.choose(A.read("yes r-1\\nbut only if it is cheap"), one, [], L(False), "s"),',
+    '  "ordinary": A.choose(A.read("How is it going?"), one, [], L(False), "s"),',
+    '  "ordinaryNone": A.choose(A.read("How is it going?"), [], [], L(False), "s"),',
     '}',
     'print(json.dumps(out))',
   ]);
@@ -85,7 +86,9 @@ test('a message counts only when every line is one answer; a bare answer counts 
   assert.deepEqual(got.both[0], []);
   assert.deepEqual(got.bareAmong[0], []);
   assert.deepEqual(got.longer[0], []);
-  assert.deepEqual(got.ordinary, [[], []]);
+  assert.deepEqual(got.ordinary[0], []);
+  assert.match(got.ordinary[1][0], /could not tell for sure/);
+  assert.deepEqual(got.ordinaryNone, [[], []]);
 });
 
 test('the note says the reply did not count and why, and asks again for each request still open, with no code to copy', { timeout: 60000 }, (t) => {
