@@ -5,7 +5,8 @@
 // alone and nothing else, and the floor keeps that reading only for the
 // opening look at the first conversation's own files; and Floor.only_adds
 // tells an Edit that only adds lines to the profile, house style or
-// learning log from any other. Bound
+// learning log from any other; and OwnerDetails reads the owner's details
+// from the learning log as well as the profile. Bound
 // to no criterion. Runs the floor's own classes from a driver, with a
 // Squire home and an owner's folder made in a folder of its own.
 
@@ -100,4 +101,21 @@ test('an Edit only adds when its old text ends a line once and its new text is t
     `print(json.dumps(f.only_adds(f.path(${JSON.stringify(linked)}), {"old_string": "A note.", "new_string": "A note.\\nMore."})))`,
   ]);
   assert.equal(hard, false, 'a hard link is never only an addition');
+});
+
+test("the owner's details are read from the learning log too: its labelled lines and a name it gives in words; a learning log that cannot be read leaves the floor unable to check", { timeout: 60000 }, (t) => {
+  const x = world(t);
+  const log = path.join(x.owner, 'operator', 'learning-log.md');
+  fs.writeFileSync(log, '- 2026-11-30: The owner is Ada Example; she likes lists.\nPhone: 07700 900123\n- 2026-12-01: tea, not coffee.\n');
+  const found = (text) => python(t, x, [
+    `d = m.OwnerDetails.read(${JSON.stringify(x.owner)})`,
+    `print(json.dumps(None if d is None else d.found({"text": ${JSON.stringify(text)}})))`,
+  ]);
+  assert.deepEqual(found('Full name: Ada Example'), ['name']);
+  assert.deepEqual(found('call 07700 900123'), ['phone number']);
+  assert.deepEqual(found('tea, not coffee'), []);
+  fs.chmodSync(log, 0o000);
+  const unreadable = found('anything');
+  fs.chmodSync(log, 0o644);
+  assert.equal(unreadable, null);
 });

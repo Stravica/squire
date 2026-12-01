@@ -1066,7 +1066,11 @@ class OwnerDetails:
     labelled lines of the owner's profile (operator/profile.md in the
     owner's folder, a line each for the name, email address, postal address,
     phone number and card number, led by its label and a colon) and the
-    first name set-up keeps in the owner's squire.json. The floor decides in
+    first name set-up keeps in the owner's squire.json; and, from the
+    learning log (operator/learning-log.md) the guided first conversation
+    keeps beside the profile, its labelled lines read the same way and a
+    name it gives in words (the owner is, the owner's name is, is called or
+    is named, then the name's capitalised words). The floor decides in
     code: it matches the values those lines hold, never the profile's prose.
     A detail is found in a call's input wherever it is carried (any field,
     a script, an address with its escapes taken off), in any letter case:
@@ -1075,6 +1079,12 @@ class OwnerDetails:
     phone and card numbers by their digits."""
 
     PROFILE = os.path.join('operator', 'profile.md')
+    LEARNING_LOG = os.path.join('operator', 'learning-log.md')
+    # A name the learning log gives in words: one to four capitalised words
+    # after the owner is, the owner's name is, my name is, is called or is
+    # named.
+    NAMED = re.compile(r"\b(?:owner(?:'s|’s)? name is|owner is|my name is|is called|is named)\s+"
+                       r"([A-Z][\w'’-]*(?:[ \t]+[A-Z][\w'’-]*){0,3})")
     OWNER_CONFIG = 'squire.json'
     ORDER = ('name', 'email address', 'postal address', 'phone number', 'card number')
     LABELS = {
@@ -1119,23 +1129,33 @@ class OwnerDetails:
 
     @classmethod
     def read(cls, owner_folder):
-        """The owner's details from the profile's labelled lines and the
+        """The owner's details from the profile's labelled lines, the
+        learning log's labelled lines and the name it gives in words, and the
         first name in the owner's squire.json; None when the floor cannot
         check a call for them: the profile cannot be read (unreadable, or
-        not there yet), or squire.json is there and cannot be read."""
+        not there yet), or the learning log or squire.json is there and
+        cannot be read."""
         try:
             with open(os.path.join(owner_folder, cls.PROFILE), encoding='utf-8') as f:
                 profile = f.read()
         except (OSError, ValueError):
             return None
+        try:
+            with open(os.path.join(owner_folder, cls.LEARNING_LOG), encoding='utf-8') as f:
+                log = f.read()
+        except FileNotFoundError:
+            log = ''
+        except (OSError, ValueError):
+            return None
         values = []
-        for line in profile.splitlines():
+        for line in profile.splitlines() + log.splitlines():
             m = cls.LINE.match(line)
             if not m:
                 continue
             what = cls.LABELS.get(' '.join(m.group(1).casefold().split()))
             if what and m.group(2):
                 values.append((what, m.group(2)))
+        values += [('name', m.group(1)) for m in cls.NAMED.finditer(log)]
         try:
             with open(os.path.join(owner_folder, cls.OWNER_CONFIG), encoding='utf-8') as f:
                 config = json.load(f)
