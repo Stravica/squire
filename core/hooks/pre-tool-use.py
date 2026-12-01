@@ -1304,6 +1304,13 @@ class Floor:
     # Claude Code's own subagents, which run on the session's model; a file
     # of the same name is read as a file.
     BUILT_IN_AGENTS = ('general-purpose', 'Explore', 'Plan', 'statusline-setup', 'output-style-setup')
+    # Claude Code's tool search, and Claude Code's own tools as it names
+    # them: a search by name for these alone loads nothing from elsewhere.
+    TOOL_SEARCH = 'ToolSearch'
+    SELECT = 'select:'
+    OWN_TOOLS = frozenset({'Agent', 'Task', 'Bash', 'BashOutput', 'KillShell', 'Read', 'Write', 'Edit', 'MultiEdit',
+                           'NotebookEdit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'TodoWrite', 'ExitPlanMode',
+                           'SlashCommand', 'Skill', 'ToolSearch'})
     MODEL_VARIABLES = re.compile(r'^(ANTHROPIC_MODEL|ANTHROPIC_DEFAULT_(OPUS|SONNET|HAIKU)_MODEL|CLAUDE_CODE_SUBAGENT_MODEL)'
                                  r'=(.*)\Z', re.S)
     CLAUDE = re.compile(r'(?:^|[\s/\'"`(=;&|])claude(?:$|[\s\'"`);&|])', re.IGNORECASE)
@@ -1846,8 +1853,25 @@ class Floor:
             return 'ask', self.CREDITS.format(what=what), []
         if tool == 'SlashCommand' and isinstance(data.get('command'), str) and self.SPENDING.search(data['command']):
             return 'never', self.NEVER_SPEND, []
+        if tool == self.TOOL_SEARCH:
+            return self.judge_tool_search(data)
         # A tool the floor does not know: it cannot tell what the tool reads.
         return 'ask', what, [('untrusted', tool), ('private', tool)]
+
+    def judge_tool_search(self, data):
+        """Claude Code's tool search loads tool definitions and runs nothing.
+        By name (select: then names, comma-separated) naming only Claude
+        Code's own tools, each exactly, it loads nothing from elsewhere: free,
+        no mark. By keywords, or naming any other tool (a connector's), it can
+        load a definition from elsewhere: free, and the job then holds
+        untrusted input. The tool it loads is judged by its own rule when it
+        is called."""
+        query = data.get('query')
+        if isinstance(query, str) and query.startswith(self.SELECT):
+            names = query[len(self.SELECT):].split(',')
+            if all(name in self.OWN_TOOLS for name in names):
+                return 'free', '', []
+        return 'free', '', [('untrusted', f'{self.TOOL_SEARCH} {query}')]
 
     def only_adds(self, path, data):
         """True for an Edit that only adds lines to the owner's profile,

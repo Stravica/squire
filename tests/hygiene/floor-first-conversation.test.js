@@ -6,7 +6,8 @@
 // opening look at the first conversation's own files; and Floor.only_adds
 // tells an Edit that only adds lines to the profile, house style or
 // learning log from any other; and OwnerDetails reads the owner's details
-// from the learning log as well as the profile. Bound
+// from the learning log as well as the profile; and
+// Floor.judge_tool_search marks a tool search by what it can load. Bound
 // to no criterion. Runs the floor's own classes from a driver, with a
 // Squire home and an owner's folder made in a folder of its own.
 
@@ -118,4 +119,16 @@ test("the owner's details are read from the learning log too: its labelled lines
   const unreadable = found('anything');
   fs.chmodSync(log, 0o644);
   assert.equal(unreadable, null);
+});
+
+test("a tool search naming only Claude Code's own tools marks nothing; by keywords or naming any other tool it marks untrusted input", { timeout: 60000 }, (t) => {
+  const x = world(t);
+  const queries = ['select:WebSearch', 'select:Read,Edit', 'web search', 'select:mcp__post__read', 'select:WebSearch,mcp__post__read', 'select:', 'select:WebSearch ', null];
+  const got = python(t, x, [
+    'f = m.Floor(m.Config(), __import__("os").getcwd())',
+    `print(json.dumps([f.judge_tool_search({"query": q}) for q in json.loads(${JSON.stringify(JSON.stringify(queries))})]))`,
+  ]);
+  assert.deepEqual(got.map((v) => v[0]), queries.map(() => 'free'));
+  assert.deepEqual(got.map((v) => v[2].length), [0, 0, 1, 1, 1, 1, 1, 1]);
+  assert.ok(got.slice(2).every((v) => v[2][0][0] === 'untrusted' && v[2][0][1].startsWith('ToolSearch')));
 });
