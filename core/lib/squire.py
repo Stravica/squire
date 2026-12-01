@@ -122,12 +122,16 @@ class Ledger:
     saw start ({type: job, session, source, at}); a handover note the
     floor let a job save ({type: note, session, path, digest, untrusted,
     at}: the note's path as the volume folds it, the digest of the text
-    saved and the untrusted input the job held then); and a handover note a
-    job picked up at /clear ({type: pickup, session, path, digest, at}). A
-    record that cannot be read makes the whole ledger untrusted.
+    saved and the untrusted input the job held then); a handover note a
+    job picked up at /clear ({type: pickup, session, path, digest, at}); a
+    request the job withdrew, which is then never listed nor answered
+    ({type: withdraw, request, session, at}); and a request that lapsed with
+    no answer, once the owner has been told so ({type: lapse, request,
+    session, at}). A record that cannot be read makes the whole ledger
+    untrusted.
     """
 
-    KINDS = {'request', 'answer', 'use', 'taint', 'model', 'job', 'note', 'pickup'}
+    KINDS = {'request', 'answer', 'use', 'taint', 'model', 'job', 'note', 'pickup', 'withdraw', 'lapse'}
     # Every record this process has added, in order: what Squire's record
     # names of the call the process decides (Record).
     added = []
@@ -176,10 +180,37 @@ class Ledger:
         return [r for r in self.records if r.get('type') == kind and all(r.get(k) == v for k, v in match.items())]
 
     def open_requests(self, session, now, timeout):
-        """Requests in this job with no answer, raised less than timeout ago."""
-        answered = {r.get('request') for r in self._of('answer')}
+        """Requests in this job with no answer, not withdrawn, raised less
+        than timeout ago."""
+        closed = {r.get('request') for r in self._of('answer')} | {r.get('request') for r in self._of('withdraw')}
         return [r for r in self._of('request', session=session)
-                if r.get('id') not in answered and now < r.get('at', 0) + timeout]
+                if r.get('id') not in closed and now < r.get('at', 0) + timeout]
+
+    def withdraw(self, session, request_id, now):
+        """Withdraws a request open in this job; False when none is open by
+        that id."""
+        from_job = [r for r in self._of('request', session=session) if r.get('id') == request_id]
+        if not from_job or self._of('answer', request=request_id) or self.withdrawn(request_id):
+            return False
+        self.append({'type': 'withdraw', 'request': request_id, 'session': session, 'at': now})
+        return True
+
+    def withdrawn(self, request_id):
+        return bool(self._of('withdraw', request=request_id))
+
+    def withdrawn_since(self, session, at):
+        """True when this job withdrew a request at or after the moment at."""
+        return any(isinstance(r.get('at'), (int, float)) and r['at'] >= at for r in self._of('withdraw', session=session))
+
+    def lapsed_untold(self, session, now, timeout):
+        """Requests in this job that lapsed with no answer and were not
+        withdrawn, that the owner has not been told of: oldest first."""
+        closed = {r.get('request') for kind in ('answer', 'withdraw', 'lapse') for r in self._of(kind)}
+        return [r for r in self._of('request', session=session)
+                if r.get('id') not in closed and now >= r.get('at', 0) + timeout]
+
+    def lapse_told(self, session, request_id, now):
+        self.append({'type': 'lapse', 'request': request_id, 'session': session, 'at': now})
 
     def approval(self, session, item, now, timeout):
         """The request for this item in this job the owner said yes to, not
@@ -688,7 +719,10 @@ class Persona:
     session's two routes: Squire's health check, which the session runs when
     the owner asks about Squire's health or for a support ticket, and the
     ticket route, a ticket the check offers shown in a fence and sent only on
-    the owner's yes. It names Squire's one job command too, the only way a
+    the owner's yes. It says how the owner answers a request in plain words,
+    one answer to a line naming its request, and names Squire's approvals
+    command, which withdraws a request the session no longer needs. It names
+    Squire's one job command too, the only way a
     big job starts, and tells the session to wait for the owner's yes; the
     check-in and import commands, each run only as its one command on the
     owner's yes; how a page is made and its link read from the page server
@@ -710,12 +744,22 @@ class Persona:
     HEALTH = ('Squire has a health check, and you run it yourself whenever the owner asks about Squire\'s health or for '
               'a support ticket, including when a Squire Update window has sent them to the chat. Run it as this one '
               'command, exactly as written here, its path in quotes and nothing added: `{command}`')
-    TICKETS = ('When the check offers a support ticket, it names the request to send it on a line of its own: run that '
+    TICKETS = ('When the check offers a support ticket, it names the request to send it on a line by itself: run that '
                'request, and when the safety floor shows you the ticket, show it to the owner as one line of JSON in a '
                'code fence and ask for their yes. The ticket is sent only on the owner\'s yes, by Squire outside this '
                'session; never send it any other way. When the check offers no ticket, tell the owner plainly that '
                'there is nothing to send, and never say that Squire has no health check or that you cannot run it. '
                'Show the owner no command, file path or tool name, only what the check found, in plain words.')
+    # The approvals command is named in plain words too, never in a code span
+    # with a placeholder.
+    APPROVALS = ('When the safety floor asks for the owner\'s yes, it names the request, such as r-2: tell the owner in '
+                 'plain words what it is for and ask for their answer. The owner answers a request in plain words, '
+                 'yes or no, and with more than one request open, one answer to a line, each on a line of its own '
+                 'naming its request, such as yes r-2 on one line and no r-3 on the next. When Squire\'s own note '
+                 'says a reply did not count or a request lapsed, tell the owner so plainly and ask again. A '
+                 'request you no longer need, withdraw with Squire\'s approvals command, which is {command} followed '
+                 'by the word withdraw and the request, run as one command: it needs no yes, and the request is then '
+                 'never put to the owner again.')
     HEAVY = ('A big job (deep research, building an app, building a site, or video and audio work) starts only through '
              'Squire\'s job command, run as this one command, exactly as written here, its path in quotes, with the kind '
              'of job at its end (research, app, site or media): `{command} research`. The safety floor warns the owner '
@@ -913,6 +957,7 @@ class Persona:
         lines.append(cls.UPDATES)
         lines.append(cls.HEALTH.format(command=f"/usr/bin/python3 '{check}'"))
         lines.append(cls.TICKETS)
+        lines.append(cls.APPROVALS.format(command=quoted('approvals.py')))
         lines.append(cls.HEAVY.format(command=f"/usr/bin/python3 '{job}'"))
         lines.append(cls.CHECK_INS.format(command=quoted('check-ins.py')))
         lines.append(cls.IMPORT.format(command=quoted('import-memory.py')))

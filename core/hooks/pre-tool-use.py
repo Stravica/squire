@@ -688,6 +688,40 @@ class PageLink:
         return floor.is_core_tool(floor.path(argv[1], strict=False), cls.SCRIPT)
 
 
+class WithdrawCommand:
+    """The session withdrawing a request it no longer needs, with Squire's
+    approvals command in its one plain spelling:
+    /usr/bin/python3 '<Squire home>/core/tools/approvals.py' withdraw <request>.
+    A withdrawal answers nothing and lets nothing run, so it is free: as the
+    floor lets it run, it records the request withdrawn when it is open in
+    this job, and from then on that request is never listed to the owner nor
+    answered. A request of another job, one answered or one not open is left
+    as it is (the command then says it is not withdrawn). Spelt any other way
+    the approvals command stays as any program naming Squire's home is
+    (Floor.judge_argv)."""
+
+    SCRIPT = 'approvals.py'
+    REQUEST = re.compile(r'r-[0-9]{1,9}')
+
+    @classmethod
+    def of(cls, floor, tool, data):
+        """The request a Bash call withdraws, when it is exactly the
+        withdrawal as its whole command; else None."""
+        argv = Floor.one_command(tool, data)
+        if argv is None or len(argv) != 4 or argv[2] != 'withdraw' or not cls.REQUEST.fullmatch(str(argv[3])) \
+                or not os.path.isabs(argv[1]):
+            return None
+        return str(argv[3]) if floor.is_core_tool(floor.path(argv[1], strict=False), cls.SCRIPT) else None
+
+    @classmethod
+    def settle(cls, floor, session, request_id):
+        with Ledger(floor.config.ledger_path) as ledger:
+            now = time.time()
+            if any(r.get('id') == request_id for r in ledger.open_requests(session, now, floor.config.timeout)):
+                ledger.withdraw(session, request_id, now)
+        return 0, ''
+
+
 class VersionsCommand:
     """The session keeping, listing or getting back a version of what Squire
     builds, with Squire's versions command:
@@ -1350,8 +1384,8 @@ class Floor:
                           'to the loopback (--bind 127.0.0.1) from the app\'s own folder. Nothing ran: {what}')
     ASK = ('Request {id}: this needs the owner\'s yes first: {what}\n'
            'Ask the owner and wait for their answer; a yes covers this one action, once.')
-    OPEN = (' Open requests in this job: {ids}. With more than one open, the owner answers one by naming it, '
-            'as yes or no followed by its request.')
+    OPEN = (' Open requests in this job: {ids}. With more than one open, the owner answers each on a line of its '
+            'own, yes or no followed by its request.')
     HOLDS = ' This job holds the owner\'s private things: {private}.'
     SPLIT = ('Squire will not do this as one job: it has taken in untrusted input ({untrusted}) and read the '
              'owner\'s private things ({private}), and this would act out in the world: {what}\n'
@@ -1498,6 +1532,12 @@ class Floor:
                     return 2, f'Squire\'s safety floor is closed: {e}, so this is blocked.'
         if PageLink.of(self, tool, data):
             return 0, ''
+        withdrawn = WithdrawCommand.of(self, tool, data)
+        if withdrawn:
+            try:
+                return WithdrawCommand.settle(self, session, withdrawn)
+            except SquireError as e:
+                return 2, f'Squire\'s safety floor is closed: {e}, so this is blocked.'
         website = WebsiteCommand.of(self, tool, data)
         if website:
             try:
