@@ -1,0 +1,30 @@
+{
+  "verdictVersion": 1,
+  "stage": "test",
+  "head": "9c17e0e2fd9bb5553c69fcee8c1b006c78ee8d81",
+  "fbsIds": [
+    "FBS-014",
+    "FBS-002",
+    "FBS-003",
+    "FBS-004",
+    "FBS-013",
+    "FBS-015",
+    "FBS-001",
+    "FBS-008",
+    "FBS-009",
+    "FBS-011"
+  ],
+  "result": "FAIL",
+  "suite": {
+    "pass": 718,
+    "fail": 1,
+    "skip": 9,
+    "todo": 0,
+    "cancelled": 0
+  },
+  "runtime": "Mac17,2 Apple M5, macOS 26.3.1 (25D2128); /usr/bin/python3 3.9.6, node v24.14.0, pnpm 10.32.1; rcf-lite 0.42.0 for the verdict, rcf-lite 0.42.3 for the strength record (structural-only), not run as a bound test failed; fresh clone served a2e04b3 (reviewed head 9c17e0e), pnpm install --frozen-lockfile; node --test --test-concurrency=1 --test-reporter=tap 'tests/**/*.test.js': 728 tests, 718 pass, 1 fail, 9 skipped in 6469.3 s; SQUIRE_TARGET_HOST and RCF_TARGET_URL unset, the 9 External and Journey tests skipped; the three real-speech cases ran; the browser cases ran headless with the Mac's own Chrome; in scratch model worlds through Squire's own runner, set-up, hooks, browser and update entry points under both measured Claude Code session profiles, 52 of 52 passed: a session kept after a first message of one status word and the measured drop line read as a drop, every set-up window in front with no gap and a second open from Finder showing set-up already running, the Apple silicon and Intel downloads, a newer release's notice line kept and its faults rolled back, replies in a person's words, free additions to the owner's notes, the tool search, a voice note's reason told once and the owner's name kept from a page; one real set-up from the app on a fresh standard macOS login on this Mac with Claude Code 2.1.333: every step done in order, every asking window in front, no gap over 3 seconds with no Squire window, a second open showing set-up already running in front, Apple silicon builds throughout, the session kept after a first message of only disconnected, and a real network drop read as a drop with the same session back; in the first conversation the owner's name was kept with no request, yes please and a bare yes each counted, but his plain go-ahead did not count and was asked again by a request number, and after his yes to save a page the conversation refused every further action as one job; the research, voice note and browser legs were not reached; the app as tested is labelled 0.1.0, and only its three version strings change at the release cut, to 0.1.2; no signed install on the real login: the real release key is the release's",
+  "node": "v24.14.0",
+  "reason": "One bound test fails in the whole suite: a re-run of set-up after Claude Code's launcher was removed did not install it again (it passes alone and on hosted CI); and on a real set-up the owner's plain go-ahead to a request did not count and was asked again by a request number, and after his yes to save a page the conversation refused every further action as one job",
+  "recordedBy": "verifier",
+  "recordedAt": "2026-12-01T15:44:47.127Z"
+}
