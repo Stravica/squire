@@ -334,8 +334,12 @@ class Runner:
     # spaces before its first word), ended by the dot between fields or by the
     # line's end. The same word anywhere else in the output, within a
     # session's title that the server prints in that position among it, is
-    # never a disconnection line.
-    DISCONNECTED = re.compile(r'^[^\w\n]*(?:reconnecting|disconnected)[ \t]*(?:·|$)', re.IGNORECASE | re.MULTILINE)
+    # never a disconnection line; nor is a line whose mark holds the server's
+    # check mark, the connected mark, where the server prints the session's
+    # title in the status position (a title that is only one of those words
+    # is the owner's own text, never a status).
+    DISCONNECTED = re.compile(r'^(?![^\w\n]*[✓✔])[^\w\n]*(?:reconnecting|disconnected)[ \t]*(?:·|$)',
+                              re.IGNORECASE | re.MULTILINE)
     ESCAPES = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]')
     TAIL = 65536
     STOPPED = 'no session: Claude Code\'s Remote Control server stopped before any session started: '
