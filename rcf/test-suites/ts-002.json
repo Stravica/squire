@@ -1,6 +1,6 @@
 {
   "createdAt": "2026-11-07T17:40:38.981Z",
-  "updatedAt": "2026-12-01T04:57:44.033Z",
+  "updatedAt": "2026-12-01T04:58:33.050Z",
   "purpose": "Drives send, publish, deploy, destructive and install actions through the session's real tool path, with and without a recorded yes and with an overlay planted at each safety rule's path, and asserts what is blocked and what proceeds.",
   "testLevel": "integration",
   "acIds": [
@@ -801,6 +801,34 @@
       "description": "a message about something else, with no answer word in it, while one or two requests are open, gets Squire's note in that turn saying it did not count and why, naming each open request and asking again in plain words",
       "status": "pending",
       "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::a message about something else, with no answer word in it, while one or two requests are open gets Squire's own note in that turn saying it did not count and why, naming each open request and asking again in plain words; nothing is allowed by it"
+    },
+    {
+      "id": "TC-002-guard-wake-up-gets-no-note",
+      "acId": "AC-1901-16",
+      "description": "guard: a wake-up while a request is open gets no note saying it did not count",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::guard: a wake-up while a request is open gets no note saying it did not count"
+    },
+    {
+      "id": "TC-002-guard-own-note-words-get-no-note",
+      "acId": "AC-1901-16",
+      "description": "guard: a message that starts with Squire's own note's opening words while a request is open gets no note saying it did not count",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::guard: a message that starts with Squire's own note's opening words while a request is open gets no note saying it did not count"
+    },
+    {
+      "id": "TC-002-guard-no-request-open-gets-no-note",
+      "acId": "AC-1901-16",
+      "description": "guard: an ordinary message in a job with no request open gets no note saying it did not count",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::guard: an ordinary message in a job with no request open gets no note saying it did not count, even while another job has one open"
+    },
+    {
+      "id": "TC-002-guard-plain-yes-counts-no-note",
+      "acId": "AC-1901-16",
+      "description": "guard: a plain yes with one request open still counts, goes ahead once and gets no note saying it did not count",
+      "status": "pending",
+      "testPointer": "tests/acceptance/approvals-in-plain-words.test.js::guard: a plain yes with one request open still counts, its action goes ahead once, and it gets no note saying it did not count"
     }
   ],
   "status": "draft"

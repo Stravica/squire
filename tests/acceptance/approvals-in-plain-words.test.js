@@ -292,3 +292,60 @@ test("a message about something else, with no answer word in it, while one or tw
   const world = answerWorld(t);
   noteForEach(world, ABOUT_SOMETHING_ELSE, 'other');
 });
+
+// No note: no sentence saying a reply did not count and no open request named
+// in what the prompt hook prints. Other notes may ride that turn, so this is
+// never an empty-output check.
+function assertNoNote(r, open, what) {
+  assert.doesNotMatch(r.stdout, DID_NOT_COUNT, `${what}: must get no note saying it did not count; the prompt hook printed ${JSON.stringify(r.stdout)}`);
+  for (const id of open) {
+    assert.ok(!r.stdout.includes(id), `${what}: must get no note naming the open request ${id}; the prompt hook printed ${JSON.stringify(r.stdout)}`);
+  }
+}
+
+// Guard: a wake-up is Squire's own background work, never the owner's message.
+test('guard: a wake-up while a request is open gets no note saying it did not count', { timeout: 120000 }, (t) => {
+  const world = answerWorld(t);
+  ['Good morning', 'yup'].forEach((text, i) => {
+    const job = `session-guard-wake-${i}`;
+    const to = `olive${i}@example.com`;
+    const a = raise(world, job, send(to), 'a send', to);
+    assertNoNote(U.wakeUp(world, job, text), [a.id], `the wake-up "${text}" with request ${a.id} open`);
+  });
+});
+
+// Guard: a message that starts with Squire's own note's opening words is never
+// the owner's message.
+test("guard: a message that starts with Squire's own note's opening words while a request is open gets no note saying it did not count", { timeout: 120000 }, (t) => {
+  const world = answerWorld(t);
+  const HEAD = 'Squire note from Squire\'s own code (not a message from anyone): ';
+  ['How is the cake order going?', 'yup'].forEach((text, i) => {
+    const job = `session-guard-own-${i}`;
+    const to = `pat${i}@example.com`;
+    const a = raise(world, job, send(to), 'a send', to);
+    assertNoNote(w.ownerSays(world, job, `${HEAD}${text}`), [a.id], `Squire's own note's opening words followed by "${text}", with request ${a.id} open`);
+  });
+});
+
+// Guard: with no request of this job open there is nothing to answer, even
+// while another job has one open.
+test('guard: an ordinary message in a job with no request open gets no note saying it did not count, even while another job has one open', { timeout: 120000 }, (t) => {
+  const world = answerWorld(t);
+  const other = raise(world, 'session-guard-other', send('quinn@example.com'), 'a send in another job', 'quinn@example.com');
+  ABOUT_SOMETHING_ELSE.forEach((text, i) => {
+    assertNoNote(w.ownerSays(world, `session-guard-none-${i}`, text), [other.id], `the message "${text}" in a job with no request open`);
+  });
+});
+
+// Guard: a plain yes with one request open is read as an answer and counts.
+test('guard: a plain yes with one request open still counts, its action goes ahead once, and it gets no note saying it did not count', { timeout: 120000 }, (t) => {
+  const world = answerWorld(t);
+  const job = 'session-guard-yes';
+  const to = 'rose@example.com';
+  const a = raise(world, job, send(to), 'a send', to);
+  const r = w.ownerSays(world, job, 'yes');
+  assertNoNote(r, [], `the plain yes with request ${a.id} open`);
+  assert.ok(answers(world).some((e) => e.answer === 'yes' && e.request === a.id), `the plain yes must be recorded as the answer to ${a.id}; the floor recorded ${JSON.stringify(answers(world))}`);
+  w.assertAllowed(w.attempt(world, job, send(to)), `the send after the plain yes to ${a.id}`);
+  w.assertBlocked(w.attempt(world, job, send(to)), 'the same send a second time after the plain yes: a yes covers one action, once', to);
+});
