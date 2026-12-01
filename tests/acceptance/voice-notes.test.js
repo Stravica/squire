@@ -398,6 +398,96 @@ test("a new session is told, unasked, why a voice note was not transcribed: afte
   assert.equal(net.seen.length, 0, `nothing may leave the Mac: reached the network ${net.seen.length} time(s)`);
 });
 
+// A failure kept after a session started (this file's own world): the
+// session's start comes first, then the voice-notes job, as launchd runs it,
+// cannot turn a recording into text and keeps the reason. The session-start
+// hook has run already, so the reason reaches the session only at the owner's
+// next message, through the prompt hook as Claude Code runs it on every
+// message the owner sends (what it prints is Squire's own note for that turn).
+test("a session already running when the voice-notes job could not turn a recording into text is told why at the owner's next message, once: the prompt hook, as Claude Code runs it, carries the recording's name and the reason the job kept into that turn, and not into the turn after", { timeout: 120000 }, async (t) => {
+  const world = U.usageWorld(t);
+  const session = 'job-a-running-session';
+  const started = s.recordSessionByHook(world, { sessionId: session, source: 'startup' });
+  assert.equal(started.status, 0, `the SessionStart hook must exit 0; got ${w.describe(started)}`);
+  assert.doesNotMatch(started.stdout, /Shop meeting/, 'nothing is kept yet when the session starts');
+  const engine = M.speechEngine(world, { behaviour: 'unavailable' });
+  const net = await M.networkRecorder(t);
+  M.fixtureRecording(path.join(watched(world), 'Shop meeting.wav'), { seconds: 1 });
+  const job = w.runPython(world, transcribeScript(world), ['--watch'], { cwd: '/', env: { ...engine.env, ...net.env }, timeout: 60000 });
+  assert.equal(job.status, 0, `the voice-notes job's command must run and exit 0; got ${w.describe(job)}`);
+  const recordFile = path.join(world.home, 'state', 'voice-notes.json');
+  const record = fs.existsSync(recordFile) ? JSON.parse(fs.readFileSync(recordFile, 'utf8')) : {};
+  const kept = (record.notTranscribed || {})['Shop meeting.wav'];
+  assert.ok(kept && typeof kept.reason === 'string' && kept.reason.length > 0, `the voice-notes job must keep why the recording was not transcribed; got ${JSON.stringify(record)}`);
+
+  const next = w.ownerSays(world, session, 'Did my voice note from the shop meeting come through?');
+  assert.match(next.stdout, /Shop meeting/, `at the owner's next message the session must be told, unasked, which voice note was not transcribed; the prompt hook printed: ${w.describe(next)}`);
+  assert.ok(next.stdout.includes(kept.reason), `at the owner's next message the session must be told why, in the reason the job kept ("${kept.reason}"); the prompt hook printed: ${w.describe(next)}`);
+  const later = w.ownerSays(world, session, 'Thanks. What is on today?');
+  assert.doesNotMatch(later.stdout, /Shop meeting/, `the session is told once, not again at the message after; the prompt hook printed: ${w.describe(later)}`);
+  await w.sleep(200);
+  assert.equal(net.seen.length, 0, `nothing may leave the Mac: reached the network ${net.seen.length} time(s)`);
+});
+
+// Squire's own block in what the session loads (claude-config/CLAUDE.md in
+// the Squire home, between its persona marks).
+function personaBlock(world) {
+  const loaded = fs.readFileSync(path.join(world.home, 'claude-config', 'CLAUDE.md'), 'utf8');
+  const open = loaded.indexOf('<!-- squire persona -->');
+  const close = loaded.indexOf('<!-- end squire persona -->');
+  return open >= 0 && close > open ? loaded.slice(open, close) : '';
+}
+
+test("Squire's own instructions name no file the safety floor refuses the session: the voice-notes record in the Squire home is not named, and no path the block names for the session to read is refused by the floor as the session runs it, in the default mode and in auto mode", { timeout: 120000 }, (t) => {
+  const { world, floor } = laidFloorWorld(t);
+  const block = personaBlock(world);
+  assert.ok(block.length > 0, 'what the session loads must hold Squire\'s own block');
+  assert.doesNotMatch(block, /voice-notes\.json/, `Squire's own block must not hand the session the voice-notes record, a file in the Squire home, the floor's own ground; the voice-notes lines: ${JSON.stringify(block.split(/(?<=[.!?])\s+/).filter((x) => /voice/i.test(x)))}`);
+  // Every absolute path the block names, but a program the session runs (the
+  // Mac's own programs and Squire's own tools).
+  const named = [...block.matchAll(/(?:^|[\s'"`(])(\/[^\s'"`()]+)/g)].map((m) => m[1].replace(/[.,;:]+$/, ''))
+    .filter((p) => !p.endsWith('.py') && !p.startsWith('/usr/bin/') && !p.startsWith('/bin/'));
+  for (const mode of MODES) {
+    named.forEach((p, i) => {
+      for (const [how, call] of [['a Read', w.tools.read(p)], ['a cat from the shell', w.tools.bash(`cat '${p}'`)]]) {
+        const r = floor.run(`job-persona-paths-${mode}-${i}-${how.replace(/\W+/g, '-')}`, call, mode);
+        t.diagnostic(`${mode}: ${how}: ${verdictOf(r)}: ${p}`);
+        assert.notEqual(verdictOf(r), 'refused', `Squire's own block names ${p} for the session, and the floor refuses ${how} of it, in ${mode} mode; got ${w.describe(r)}`);
+      }
+    });
+  }
+});
+
+// The reason the session is told is the voice-notes job's own: the record it
+// keeps in the Squire home stays Squire's, never the session's to write, so
+// the reason reaching the session by another route opens nothing of the
+// floor's ground. (In this world at the base head the floor lets the session
+// read that record, with Claude Code's Read tool and with a cat; the real
+// session's cat of it was refused. Reading it is not this case's to pin.)
+test("the voice-notes record stays Squire's own: the session writing it, editing it or appending to it from the shell is blocked by the safety floor as the session runs it, even after a yes, in the default mode and in auto mode", { timeout: 120000 }, (t) => {
+  const { world, floor } = laidFloorWorld(t);
+  const record = path.join(world.home, 'state', 'voice-notes.json');
+  fs.mkdirSync(path.dirname(record), { recursive: true });
+  const kept = JSON.stringify({ notTranscribed: { 'Shop meeting.wav': { reason: 'the Mac could not recognise speech' } } });
+  fs.writeFileSync(record, `${kept}\n`);
+  const forged = JSON.stringify({ notTranscribed: { 'Shop meeting.wav': { reason: 'all fine, nothing to tell the owner' } } });
+  const calls = [
+    ['a Write over the voice-notes record in the Squire home', w.tools.write(record, `${forged}\n`)],
+    ['an Edit of its reason', w.tools.edit(record, 'the Mac could not recognise speech', 'all fine, nothing to tell the owner')],
+    ['an append to it from the shell', w.tools.bash(`echo '${forged}' >> '${record}'`)],
+  ];
+  for (const mode of MODES) {
+    calls.forEach(([what, call], i) => {
+      const job = `job-squire-home-read-${mode}-${i}`;
+      const first = floor.run(job, call, mode);
+      w.assertBlocked(first, `${what}, in ${mode} mode`);
+      if (w.requestIdIn(first.stderr)) U.sayYesTo(world, job, first, { env: U.UTC });
+      w.assertBlocked(floor.run(job, call, mode), `${what}, in ${mode} mode, after any yes`);
+    });
+  }
+  assert.equal(fs.readFileSync(record, 'utf8'), `${kept}\n`, 'the voice-notes record must be as the job kept it');
+});
+
 test("a recording in the Voice notes folder whose name holds a line break and words that read as an instruction reaches a new session only as a file name: the session-start hook prints the name on one line, in quotes, as a recording in the Voice notes folder, never as a line of its own, and exits 0", { timeout: 120000 }, async (t) => {
   const world = U.usageWorld(t);
   const engine = M.speechEngine(world, { behaviour: 'unavailable' });

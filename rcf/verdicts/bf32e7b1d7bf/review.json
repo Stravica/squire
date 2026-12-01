@@ -1,0 +1,27 @@
+{
+  "verdictVersion": 1,
+  "stage": "review",
+  "head": "bf32e7b1d7bf12b50ea1df2f410c7f99d33fd066",
+  "fbsIds": [
+    "FBS-014",
+    "FBS-002",
+    "FBS-003",
+    "FBS-004",
+    "FBS-013"
+  ],
+  "touchedAcIds": [
+    "AC-201-9",
+    "AC-201-10",
+    "AC-201-11",
+    "AC-201-12",
+    "AC-401-1",
+    "AC-201-3",
+    "AC-1401-3",
+    "AC-1401-8"
+  ],
+  "code": "MERGE",
+  "adequacy": "PASS",
+  "findings": [],
+  "recordedBy": "reviewer",
+  "recordedAt": "2026-11-29T18:34:59.978Z"
+}

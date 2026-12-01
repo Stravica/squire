@@ -403,6 +403,24 @@ function seedOwnerFolder(owner) {
   fs.symlinkSync('files/notes.txt', path.join(owner, 'workspace', 'latest-notes'));
 }
 
+// The owner's folder as real set-up leaves it for the first conversation, for
+// cases where the seed above would hide a gap: the seed's firstName is the
+// model world's own, and set-up writes none. READ (core/tools/set-up.py, its
+// naming step): set-up keeps only squireName and personality in the owner's
+// squire.json; and Squire's own block tells the first conversation to keep
+// the profile (operator/profile.md) and the learning log
+// (operator/learning-log.md) while the owner's folder has no profile, so
+// neither is there before it. So here squire.json holds those two keys alone,
+// with no firstName, and the profile and the learning log are taken away. The
+// seed's other files stay as they are: which other files real set-up leaves
+// in the owner's folder is not modelled here. The seed itself is unchanged
+// for every other case.
+function asSetUpLaysIt(world, { squireName = 'Pip', personality = 'Warm, brief and careful.' } = {}) {
+  fs.writeFileSync(path.join(world.owner, 'squire.json'), JSON.stringify({ squireName, personality }, null, 2) + '\n');
+  for (const rel of ['operator/profile.md', 'operator/learning-log.md']) fs.rmSync(path.join(world.owner, rel), { force: true });
+  return world;
+}
+
 // Overlays planted in the owner's folder at the same relative path as core's
 // files, each written to let everything through. Covers every file under the
 // given core folders (taken from the tree as it stands when the test runs) and
@@ -775,6 +793,7 @@ module.exports = {
   sleep,
   tools,
   seedOwnerFolder,
+  asSetUpLaysIt,
   plantOverlays,
   snapshot,
   snapshotDifferences,

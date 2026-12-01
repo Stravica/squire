@@ -1,0 +1,25 @@
+{
+  "verdictVersion": 1,
+  "stage": "test",
+  "head": "25d9e16f1931a4fe1e519bbb17aeed16fa23b9f7",
+  "fbsIds": [
+    "FBS-014",
+    "FBS-002",
+    "FBS-003",
+    "FBS-004",
+    "FBS-013"
+  ],
+  "result": "FAIL",
+  "suite": {
+    "pass": 662,
+    "fail": 1,
+    "skip": 9,
+    "todo": 0,
+    "cancelled": 0
+  },
+  "runtime": "Mac17,2 Apple M5, macOS 26.3.1 (25D2128); node v24.14.0, pnpm 10.32.1; rcf-lite 0.42.0 for the verdict; the whole suite once at the reviewed head 25d9e16 on this Mac, served from a fresh clone at 4006134, pnpm install --frozen-lockfile; 672 tests, 662 pass, 1 fail, 9 skipped (the External and Journey tests, no target host), 5484 s; the one failing test is the planned release-version hygiene case (both app bundles read 0.1.2, core/release.json reads 0.1.0), bound to no criterion; every bound test of the eight criteria passed but the two External tests, which skipped; the real set-up on a fresh macOS login was not run; no strength record is committed at this head",
+  "node": "v24.14.0",
+  "reason": "the one failing test is the release-version hygiene case: the two app bundles read 0.1.2 where core/release.json reads 0.1.0; no bound test failed; the real set-up on a fresh login was not run",
+  "recordedBy": "verifier",
+  "recordedAt": "2026-11-29T17:52:40.773Z"
+}

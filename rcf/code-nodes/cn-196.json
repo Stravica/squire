@@ -1,0 +1,12 @@
+{
+  "cnId": "CN-196",
+  "path": "installer/Squire.app/Contents/MacOS/Squire#sq_forward_last",
+  "implementsAcIds": [
+    "AC-201-10"
+  ],
+  "dependencies": [],
+  "version": "0.1.0",
+  "status": "draft",
+  "createdAt": "2026-11-30T23:55:15.313Z",
+  "updatedAt": "2026-11-30T23:55:15.313Z"
+}

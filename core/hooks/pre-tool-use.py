@@ -45,8 +45,8 @@ PYTHON = '/usr/bin/python3'
 
 try:
     sys.path.insert(0, os.path.join(CORE, 'lib'))
-    from squire import (HEAVY_JOBS, WINDOWS, Config, Ledger, Paths, Record, Runtime, SquireError, paced_windows,
-                        percent_words, read_usage, reset_words, second_yes_needed, youtube_link)
+    from squire import (HEAVY_JOBS, WINDOWS, Config, FirstConversation, Ledger, Paths, Record, Runtime, SquireError,
+                        paced_windows, percent_words, read_usage, reset_words, second_yes_needed, youtube_link)
 except Exception:
     sys.stderr.write("Squire's safety floor cannot load its core library, so this tool call is blocked.\n")
     sys.exit(2)
@@ -67,14 +67,31 @@ class ShellCommand:
     """A Bash command as zsh reads it, split into its simple commands, each
     a list of words. It is plain when it holds nothing but words joined by
     ;, &&, || or |: no redirection, no substitution, no subshell, no
-    background job, one line, every quote closed."""
+    background job, one line, every quote closed. One redirection alone is
+    read through: 2>/dev/null, written so, at the end of a command that is
+    otherwise one plain read (a command of Floor.LISTED or Floor.TEXT) and
+    nothing else. Throwing a read's error output away writes nothing, so the
+    command is that read (discards is then True); anywhere else it is a
+    redirection like any other. The floor keeps that reading only for the
+    first conversation's opening look at its own files (Floor.opening_look);
+    any other read with it is judged as written."""
 
     WORD_CHARS = set('/._-+,:@%=')
     ENDS = set(' \t\n\r;&|<>()')
+    DISCARD = re.compile(r'(.*?\S)[ \t]+2>/dev/null[ \t]*', re.S)
 
-    def __init__(self, text):
+    def __init__(self, text, discard=True):
         self.plain = True
         self.segments = [[]]
+        self.discards = False
+        found = self.DISCARD.fullmatch(text) if discard and isinstance(text, str) else None
+        if found:
+            read = ShellCommand(found.group(1), discard=False)
+            if read.plain and len(read.segments) == 1 \
+                    and os.path.basename(str(read.segments[0][0])) in Floor.LISTED | set(Floor.TEXT):
+                self.segments = read.segments
+                self.discards = True
+                return
         chars, literal, started = [], True, False
 
         def end():
@@ -688,6 +705,40 @@ class PageLink:
         return floor.is_core_tool(floor.path(argv[1], strict=False), cls.SCRIPT)
 
 
+class WithdrawCommand:
+    """The session withdrawing a request it no longer needs, with Squire's
+    approvals command in its one plain spelling:
+    /usr/bin/python3 '<Squire home>/core/tools/approvals.py' withdraw <request>.
+    A withdrawal answers nothing and lets nothing run, so it is free: as the
+    floor lets it run, it records the request withdrawn when it is open in
+    this job, and from then on that request is never listed to the owner nor
+    answered. A request of another job, one answered or one not open is left
+    as it is (the command then says it is not withdrawn). Spelt any other way
+    the approvals command stays as any program naming Squire's home is
+    (Floor.judge_argv)."""
+
+    SCRIPT = 'approvals.py'
+    REQUEST = re.compile(r'r-[0-9]{1,9}')
+
+    @classmethod
+    def of(cls, floor, tool, data):
+        """The request a Bash call withdraws, when it is exactly the
+        withdrawal as its whole command; else None."""
+        argv = Floor.one_command(tool, data)
+        if argv is None or len(argv) != 4 or argv[2] != 'withdraw' or not cls.REQUEST.fullmatch(str(argv[3])) \
+                or not os.path.isabs(argv[1]):
+            return None
+        return str(argv[3]) if floor.is_core_tool(floor.path(argv[1], strict=False), cls.SCRIPT) else None
+
+    @classmethod
+    def settle(cls, floor, session, request_id):
+        with Ledger(floor.config.ledger_path) as ledger:
+            now = time.time()
+            if any(r.get('id') == request_id for r in ledger.open_requests(session, now, floor.config.timeout)):
+                ledger.withdraw(session, request_id, now)
+        return 0, ''
+
+
 class VersionsCommand:
     """The session keeping, listing or getting back a version of what Squire
     builds, with Squire's versions command:
@@ -1015,7 +1066,11 @@ class OwnerDetails:
     labelled lines of the owner's profile (operator/profile.md in the
     owner's folder, a line each for the name, email address, postal address,
     phone number and card number, led by its label and a colon) and the
-    first name set-up keeps in the owner's squire.json. The floor decides in
+    first name set-up keeps in the owner's squire.json; and, from the
+    learning log (operator/learning-log.md) the guided first conversation
+    keeps beside the profile, its labelled lines read the same way and a
+    name it gives in words (the owner is, the owner's name is, is called or
+    is named, then the name's capitalised words). The floor decides in
     code: it matches the values those lines hold, never the profile's prose.
     A detail is found in a call's input wherever it is carried (any field,
     a script, an address with its escapes taken off), in any letter case:
@@ -1024,6 +1079,12 @@ class OwnerDetails:
     phone and card numbers by their digits."""
 
     PROFILE = os.path.join('operator', 'profile.md')
+    LEARNING_LOG = os.path.join('operator', 'learning-log.md')
+    # A name the learning log gives in words: one to four capitalised words
+    # after the owner is, the owner's name is, my name is, is called or is
+    # named.
+    NAMED = re.compile(r"\b(?:owner(?:'s|’s)? name is|owner is|my name is|is called|is named)\s+"
+                       r"([A-Z][\w'’-]*(?:[ \t]+[A-Z][\w'’-]*){0,3})")
     OWNER_CONFIG = 'squire.json'
     ORDER = ('name', 'email address', 'postal address', 'phone number', 'card number')
     LABELS = {
@@ -1068,23 +1129,33 @@ class OwnerDetails:
 
     @classmethod
     def read(cls, owner_folder):
-        """The owner's details from the profile's labelled lines and the
+        """The owner's details from the profile's labelled lines, the
+        learning log's labelled lines and the name it gives in words, and the
         first name in the owner's squire.json; None when the floor cannot
         check a call for them: the profile cannot be read (unreadable, or
-        not there yet), or squire.json is there and cannot be read."""
+        not there yet), or the learning log or squire.json is there and
+        cannot be read."""
         try:
             with open(os.path.join(owner_folder, cls.PROFILE), encoding='utf-8') as f:
                 profile = f.read()
         except (OSError, ValueError):
             return None
+        try:
+            with open(os.path.join(owner_folder, cls.LEARNING_LOG), encoding='utf-8') as f:
+                log = f.read()
+        except FileNotFoundError:
+            log = ''
+        except (OSError, ValueError):
+            return None
         values = []
-        for line in profile.splitlines():
+        for line in profile.splitlines() + log.splitlines():
             m = cls.LINE.match(line)
             if not m:
                 continue
             what = cls.LABELS.get(' '.join(m.group(1).casefold().split()))
             if what and m.group(2):
                 values.append((what, m.group(2)))
+        values += [('name', m.group(1)) for m in cls.NAMED.finditer(log)]
         try:
             with open(os.path.join(owner_folder, cls.OWNER_CONFIG), encoding='utf-8') as f:
                 config = json.load(f)
@@ -1233,6 +1304,13 @@ class Floor:
     # Claude Code's own subagents, which run on the session's model; a file
     # of the same name is read as a file.
     BUILT_IN_AGENTS = ('general-purpose', 'Explore', 'Plan', 'statusline-setup', 'output-style-setup')
+    # Claude Code's tool search, and Claude Code's own tools as it names
+    # them: a search by name for these alone loads nothing from elsewhere.
+    TOOL_SEARCH = 'ToolSearch'
+    SELECT = 'select:'
+    OWN_TOOLS = frozenset({'Agent', 'Task', 'Bash', 'BashOutput', 'KillShell', 'Read', 'Write', 'Edit', 'MultiEdit',
+                           'NotebookEdit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'TodoWrite', 'ExitPlanMode',
+                           'SlashCommand', 'Skill', 'ToolSearch'})
     MODEL_VARIABLES = re.compile(r'^(ANTHROPIC_MODEL|ANTHROPIC_DEFAULT_(OPUS|SONNET|HAIKU)_MODEL|CLAUDE_CODE_SUBAGENT_MODEL)'
                                  r'=(.*)\Z', re.S)
     CLAUDE = re.compile(r'(?:^|[\s/\'"`(=;&|])claude(?:$|[\s\'"`);&|])', re.IGNORECASE)
@@ -1350,8 +1428,8 @@ class Floor:
                           'to the loopback (--bind 127.0.0.1) from the app\'s own folder. Nothing ran: {what}')
     ASK = ('Request {id}: this needs the owner\'s yes first: {what}\n'
            'Ask the owner and wait for their answer; a yes covers this one action, once.')
-    OPEN = (' Open requests in this job: {ids}. With more than one open, the owner answers one by naming it, '
-            'as yes or no followed by its request.')
+    OPEN = (' Open requests in this job: {ids}. With more than one open, the owner answers each on a line of its '
+            'own, yes or no followed by its request.')
     HOLDS = ' This job holds the owner\'s private things: {private}.'
     SPLIT = ('Squire will not do this as one job: it has taken in untrusted input ({untrusted}) and read the '
              'owner\'s private things ({private}), and this would act out in the world: {what}\n'
@@ -1498,6 +1576,12 @@ class Floor:
                     return 2, f'Squire\'s safety floor is closed: {e}, so this is blocked.'
         if PageLink.of(self, tool, data):
             return 0, ''
+        withdrawn = WithdrawCommand.of(self, tool, data)
+        if withdrawn:
+            try:
+                return WithdrawCommand.settle(self, session, withdrawn)
+            except SquireError as e:
+                return 2, f'Squire\'s safety floor is closed: {e}, so this is blocked.'
         website = WebsiteCommand.of(self, tool, data)
         if website:
             try:
@@ -1623,6 +1707,11 @@ class Floor:
             verdict = 'ask' if held['private'] else 'free'
         if verdict == 'search':
             verdict = 'ask' if held['untrusted'] and held['private'] else 'free'
+        if verdict == 'adds':
+            # Lines added to the owner's own profile, house style or learning
+            # log are free until the job holds untrusted input; from then on
+            # what is added may be another's words, so it is asked.
+            verdict = 'ask' if held['untrusted'] else 'free'
         if verdict == 'free' and not (self.records_run(tool) and not Record.writable(self.owner)):
             for kind, source in taints:
                 ledger.taint(session, kind, source, now)
@@ -1725,6 +1814,8 @@ class Floor:
                 if loads is None:
                     return 'free', '', []
                 return 'ask', f'{tool} {given}{loads}', []
+            if tool == 'Edit' and self.only_adds(path, data):
+                return 'adds', f'{tool} {given}', []
             return 'ask', f'{tool} {given}', []
         if tool == 'WebFetch':
             url = self.field(data, 'url')
@@ -1762,8 +1853,54 @@ class Floor:
             return 'ask', self.CREDITS.format(what=what), []
         if tool == 'SlashCommand' and isinstance(data.get('command'), str) and self.SPENDING.search(data['command']):
             return 'never', self.NEVER_SPEND, []
+        if tool == self.TOOL_SEARCH:
+            return self.judge_tool_search(data)
         # A tool the floor does not know: it cannot tell what the tool reads.
         return 'ask', what, [('untrusted', tool), ('private', tool)]
+
+    def judge_tool_search(self, data):
+        """Claude Code's tool search loads tool definitions and runs nothing.
+        By name (select: then names, comma-separated) naming only Claude
+        Code's own tools, each exactly, it loads nothing from elsewhere: free,
+        no mark. By keywords, or naming any other tool (a connector's), it can
+        load a definition from elsewhere: free, and the job then holds
+        untrusted input. The tool it loads is judged by its own rule when it
+        is called."""
+        query = data.get('query')
+        if isinstance(query, str) and query.startswith(self.SELECT):
+            names = query[len(self.SELECT):].split(',')
+            if all(name in self.OWN_TOOLS for name in names):
+                return 'free', '', []
+        return 'free', '', [('untrusted', f'{self.TOOL_SEARCH} {query}')]
+
+    def only_adds(self, path, data):
+        """True for an Edit that only adds lines to the owner's profile,
+        house style or learning log, as the guided first conversation keeps
+        them (FirstConversation.KEPT): the file is that one, by its own name
+        in the owner's folder, a plain file with no other name (no symbolic
+        or hard link); its old_string is found in it once, ending a line, and
+        its new_string is that old_string whole, then a new line, then the
+        lines added. Every line the file had stays whole and in its place."""
+        old, new = data.get('old_string'), data.get('new_string')
+        if not isinstance(old, str) or not isinstance(new, str) or not old or data.get('replace_all') \
+                or not new.startswith(old + '\n') or len(new) == len(old) + 1:
+            return False
+        for rel in FirstConversation.KEPT:
+            named = os.path.join(self.owner, rel)
+            if not path or Paths.fold(path) != Paths.fold(Paths.canonical(named, self.cwd)):
+                continue
+            try:
+                st = os.lstat(named)
+                with open(named, 'rb') as f:
+                    text = f.read().decode('utf-8')
+            except (OSError, UnicodeDecodeError):
+                return False
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or Paths.fold(os.path.realpath(named)) != Paths.fold(named):
+                return False
+            at = text.find(old)
+            end = at + len(old)
+            return at >= 0 and text.find(old, at + 1) < 0 and (end == len(text) or text[end] == '\n')
+        return False
 
     def connector_class(self, tool):
         """'read' or 'draft' when the owner's own squire.json, read now, names
@@ -1997,6 +2134,8 @@ class Floor:
         if self.CLAUDE.search(command) and self.SPENDING.search(command):
             return 'never', self.NEVER_SPEND, []
         shell = ShellCommand(command)
+        if shell.discards and not self.opening_look(shell.segments[0]):
+            shell = ShellCommand(command, discard=False)
         if self.names_website(shell):
             return 'never', WebsiteCommand.never(self).format(what=command), []
         verdicts = [self.judge_argv(argv, shell.plain) for argv in shell.segments]
@@ -2023,6 +2162,28 @@ class Floor:
         if self.target_unread(shell):
             what += '\n' + self.CANNOT_TELL
         return 'ask', what, taints + run
+
+    def opening_look(self, argv):
+        """True for the first conversation's opening look at its own files: a
+        read whose every word after the command's name that is not an option
+        names one of the files it keeps (FirstConversation.KEPT) or the
+        folder holding one, in the owner's folder, and that names at least
+        one. A read of anything else, or of nothing named, is not."""
+        places = set()
+        for rel in FirstConversation.KEPT:
+            named = os.path.join(self.owner, rel)
+            places |= {Paths.fold(named), Paths.fold(os.path.dirname(named))}
+        paths = [word for word in argv[1:] if not str(word).startswith('-')]
+        if not paths:
+            return False
+        for word in paths:
+            try:
+                where = Paths.canonical(str(word), self.cwd) if getattr(word, 'literal', True) else None
+            except (TypeError, ValueError, OSError):
+                return False
+            if where is None or Paths.fold(where) not in places:
+                return False
+        return True
 
     def removes_record(self, shell):
         """True when a program that removes or moves names Squire's record or

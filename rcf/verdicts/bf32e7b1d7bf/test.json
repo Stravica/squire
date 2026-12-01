@@ -1,0 +1,25 @@
+{
+  "verdictVersion": 1,
+  "stage": "test",
+  "head": "bf32e7b1d7bf12b50ea1df2f410c7f99d33fd066",
+  "fbsIds": [
+    "FBS-014",
+    "FBS-002",
+    "FBS-003",
+    "FBS-004",
+    "FBS-013"
+  ],
+  "result": "FAIL",
+  "suite": {
+    "pass": 663,
+    "fail": 0,
+    "skip": 9,
+    "todo": 0,
+    "cancelled": 0
+  },
+  "runtime": "Mac17,2 Apple M5, macOS 26.3.1 (25D2128); /usr/bin/python3 3.9.6, node v24.14.0, pnpm 10.32.1; rcf-lite 0.42.0 for the verdict, rcf-lite 0.42.3 for the strength record (structural-only); fresh clone served 3a270bf (reviewed head bf32e7b), pnpm install --frozen-lockfile; node --test --test-concurrency=1 --test-reporter=tap 'tests/**/*.test.js': 672 tests, 663 pass, 0 fail, 9 skipped in 5393.8 s; SQUIRE_TARGET_HOST and RCF_TARGET_URL unset, the 9 External and Journey tests skipped; the three real-speech cases ran, the guard's own probe reading speech available on this Mac; the browser cases ran headless with the Mac's own Chrome; in scratch model worlds through Squire's own runner, set-up and update entry points under both measured Claude Code session profiles: a session only as each profile makes one, the server replaced after it died, every set-up window drawn in front with no gap and a second open starting nothing new, the Apple silicon and Intel downloads and an Apple silicon speech helper under Rosetta, and an update installed, carried through launchd's slow reload, and rolled back after a failed lay-down and after a failed check; one real set-up from the app on a fresh standard macOS login on this Mac with Claude Code 2.1.332: every step done in order, no gap over 3 seconds with no Squire window, Apple silicon builds throughout, a first reply naming the Squire, and the same session back after a two-minute network drop once the network returned; on that real set-up the phone step's action window opened behind set-up's own progress window, and opening Squire again during set-up brought no window forward; the app as tested is labelled 0.1.0, and only its three version strings change at the release cut, to 0.1.2; no signed install on the real login: the real release key is the release's",
+  "node": "v24.14.0",
+  "reason": "On a real set-up on a fresh macOS login the phone step's action window opened behind set-up's own progress window (AC-201-10), and opening Squire again during set-up brought no window forward (AC-201-9); the suite has 0 failing",
+  "recordedBy": "verifier",
+  "recordedAt": "2026-11-30T14:18:54.751Z"
+}

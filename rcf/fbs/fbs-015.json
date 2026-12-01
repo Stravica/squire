@@ -1,0 +1,28 @@
+{
+  "createdAt": "2026-11-30T19:20:56.268Z",
+  "updatedAt": "2026-11-30T19:20:56.268Z",
+  "summary": "The Squire owner answers a request in their own words: a plain yes or no, a request named in any common spelling, or several answers each on its own line; a reply Squire cannot read for sure as a yes to one request counts as no answer, is said plainly and is asked again; a request the session withdraws is never shown nor answered, and a lapsed request is said at the owner's next message. In a job with no untrusted input the first conversation adds lines to the owner's profile, house style and learning log without asking, and a plain read that sets its error messages aside runs without a yes; loading one of Claude Code's own tools through its tool search needs no yes; a session already running is told why a voice note was not transcribed; and the owner's name kept in the profile is never given to a website.",
+  "dependsOnFbsIds": [
+    "FBS-014",
+    "FBS-001",
+    "FBS-002",
+    "FBS-008",
+    "FBS-009",
+    "FBS-011"
+  ],
+  "acIds": [
+    "AC-1901-2",
+    "AC-1901-16",
+    "AC-1901-17",
+    "AC-1901-18",
+    "AC-1901-7",
+    "AC-1702-1",
+    "AC-1801-1"
+  ],
+  "fbsId": "FBS-015",
+  "prdId": "PRD-001",
+  "bsId": "BS-001",
+  "buildOrder": 15,
+  "executionStatus": "notStarted",
+  "title": "An owner's yes in plain words, the first conversation's own notes kept without asking, research on today's Claude Code, a voice note's reason said, and the owner's name kept from websites"
+}

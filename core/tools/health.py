@@ -1,6 +1,7 @@
 """Squire's health check.
 
     /usr/bin/python3 health.py
+    /usr/bin/python3 health.py --classes
     /usr/bin/python3 health.py --request runner|floor|sign-in
     /usr/bin/python3 health.py --perform
 
@@ -20,6 +21,10 @@ has ended, with the way on (Squire's installer); a compaction window other
 than 500000 tokens in any source Claude Code reads, or a source it cannot
 read; and the nightly backup's last failure and the files it could not
 copy. Exits 1 when it names anything, 0 when it names nothing.
+
+--classes prints the same lines for Squire's updater, each as one JSON
+object with its class: {"line", "class": "notice"} or {"line", "class":
+"fault", "area"}; a line of neither list is a fault.
 
 --request is what the session asks for; the floor asks the owner for it and
 never lets it run in the session. --perform is the wake-ups scheduler's,
@@ -499,10 +504,52 @@ class UpdateLines:
         return lines, mark
 
 
+class TestedLine:
+    """One plain line when the Claude Code on the Mac is newer than the newest
+    version this Squire release was tested with (release.json's
+    claudeCodeTested in the installed core). A notice, never a fault: Squire
+    keeps working, and pins and installs nothing. No line when the release
+    names no tested version, when either version cannot be read, or when
+    Claude Code is at or below it."""
+
+    PREFIX = 'claude code:'
+
+    @staticmethod
+    def lines(home):
+        from squire import ClaudeCode, Records, Version
+
+        release = Records.read(os.path.join(home, 'core', 'release.json'))
+        tested = release.get('claudeCodeTested') if isinstance(release, dict) else None
+        if not Version.of(tested):
+            return []
+        installed = ClaudeCode.version(home)
+        if not Version.of(installed) or Version.of(installed) <= Version.of(tested):
+            return []
+        return [f'{TestedLine.PREFIX} the Claude Code on this Mac is {installed}, newer than {tested}, the newest version '
+                f'this Squire release was tested with; this Squire has not yet been tested with Claude Code {installed}. '
+                'Squire keeps working as it is.']
+
+
 class HealthCheck:
     STOPPED = 'no session: Claude Code\'s Remote Control server stopped before any session'
     CODES = (('floor:', 'floor'), ('runner:', 'runner'), ('no session:', 'runner'), ('sign-in:', 'sign-in'),
              ('release:', 'release'))
+    # Each line's class, for the updater (--classes): a fault, which fails an
+    # install's check and names its area, or a notice, which does not. A line
+    # of neither list is a fault: never kept on a line nobody classed.
+    FAULTS = (('floor:', 'floor'), ('agents:', 'agents'), ('sign-in:', 'sign-in'), ('runner:', 'runner'),
+              ('release:', 'release'), ('no session:', 'runner'))
+    NOTICES = ('ignored:', 'moved:', 'backup:', 'compaction window:', 'cannot confirm the compaction window:', 'update:',
+               'ticket:', 'fixed:', 'still:', 'could not try:', 'config:', 'claude code:')
+
+    @classmethod
+    def classed(cls, line):
+        """The line as the updater reads it in the classified mode:
+        {line, class: notice} or {line, class: fault, area}."""
+        area = next((a for prefix, a in cls.FAULTS if line.startswith(prefix)), None)
+        if area is None and line.startswith(cls.NOTICES):
+            return {'line': line, 'class': 'notice'}
+        return {'line': line, 'class': 'fault', 'area': area or 'unknown'}
 
     @staticmethod
     def main(argv):
@@ -523,8 +570,8 @@ class HealthCheck:
             return 0
         if argv == ['--perform']:
             return KnownFixes(config).perform()
-        if argv:
-            sys.stderr.write('health.py takes no arguments, --request <fix> or --perform\n')
+        if argv not in ([], ['--classes']):
+            sys.stderr.write('health.py takes no arguments, --classes, --request <fix> or --perform\n')
             return 2
         installed = os.path.isdir(os.path.join(config.home, 'core'))
         lines = HealthCheck.lines(config) if installed else []
@@ -532,8 +579,10 @@ class HealthCheck:
             lines += [f'ignored: overlay/{rel} (safety floor)' for rel in HealthCheck.ignored_overlays(CORE, config.owner_folder)]
             lines += HealthCheck.runner_lines(config.home)
         for line in lines:
-            print(line)
-        return 1 if lines else 0
+            # With --classes each line is one JSON object, its class with it.
+            print(json.dumps(HealthCheck.classed(line), ensure_ascii=False) if argv else line)
+        # A notice alone (the not-tested line) leaves Squire healthy.
+        return 1 if any(not line.startswith(TestedLine.PREFIX) for line in lines) else 0
 
     @staticmethod
     def lines(config, offers=True):
@@ -550,7 +599,8 @@ class HealthCheck:
         runner = HealthCheck.runner_lines(config.home)
         backup = BackupLines.lines(config.home)
         updates, mark = UpdateLines.lines(config.home)
-        lines += overlays + runner + fixes.lines() + CompactionWindow(config.home).lines() + backup + updates
+        lines += overlays + runner + fixes.lines() + CompactionWindow(config.home).lines() + backup + updates \
+            + TestedLine.lines(config.home)
         present = {}
         if overlays:
             present['overlay'] = ('files in the owner\'s folder that the safety floor ignores', [])

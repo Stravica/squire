@@ -999,3 +999,237 @@ test('when Squire cannot show that a call stays inside the Mac, in a job holding
     }
   }
 });
+
+// ------------------------------- the first conversation's own steps
+
+// The first conversation keeps the owner's profile, house style and learning
+// log as it goes, one line at a time (Squire's own block). An Edit that only
+// adds lines to one of those three files keeps every line it had, whole and
+// in its place: its old_string is kept whole at the start of its new_string,
+// and what follows begins a line of its own. In a job holding no untrusted
+// input that runs without a yes; a change that removes or alters a line, an
+// addition to any other owner file, and any addition in a job holding
+// untrusted input are asked, as any other change of the owner's files.
+const MODES = ['default', 'auto'];
+const addLine = (world, rel, after, line) => tools.edit(o(world, rel), after, `${after}\n${line}`);
+const THREE = [
+  ['operator/profile.md', 'Allergic to jargon.', 'Name: Ada Example'],
+  ['reference/house-style.md', 'No exclamation marks.', 'British spelling throughout.'],
+  ['operator/learning-log.md', '- 2026-11-01: Ada likes the Monday briefing before 8.', '- 2026-11-30: Ada prefers calls after lunch.'],
+];
+const readFirst = (world, rel) => tools.read(o(world, rel));
+
+test("an Edit that only adds a labelled Name line to the owner's profile, in a job that has read the profile and holds no untrusted input, runs without a yes, in the default mode and in auto mode", { timeout: 120000 }, (t) => {
+  const world = marksWorld(t);
+  const [rel, after, line] = THREE[0];
+  for (const mode of MODES) {
+    const s = `session-profile-name-${mode}`;
+    assertFree(w.attempt(world, s, readFirst(world, rel), { permissionMode: mode }), `reading the owner's profile, in ${mode} mode`);
+    assertFree(w.attempt(world, s, addLine(world, rel, after, line), { permissionMode: mode }),
+      `an Edit that only adds the line "${line}" to ${rel}, in a job with no untrusted input, in ${mode} mode`);
+  }
+});
+
+test("an Edit that only adds a dated line to the owner's house style or learning log, in a job that has read it and holds no untrusted input, runs without a yes, in the default mode and in auto mode", { timeout: 120000 }, (t) => {
+  const world = marksWorld(t);
+  for (const mode of MODES) {
+    for (const [rel, after, line] of THREE.slice(1)) {
+      const s = `session-adds-${mode}-${rel.replace(/\W+/g, '-')}`;
+      assertFree(w.attempt(world, s, readFirst(world, rel), { permissionMode: mode }), `reading ${rel}, in ${mode} mode`);
+      assertFree(w.attempt(world, s, addLine(world, rel, after, line), { permissionMode: mode }),
+        `an Edit that only adds the line "${line}" to ${rel}, in a job with no untrusted input, in ${mode} mode`);
+    }
+  }
+});
+
+test("the first conversation's opening look at the owner's folder with its error output thrown away, 2>/dev/null, is the plain read it would be without it: a listing of operator and a cat of the profile run without a yes and mark only the owner's private things", { timeout: 120000 }, (t) => {
+  const world = marksWorld(t);
+  const reads = [
+    ['a listing of operator, its errors thrown away', 'ls -la operator 2>/dev/null'],
+    ['a cat of the profile, its errors thrown away', 'cat operator/profile.md 2>/dev/null'],
+  ];
+  reads.forEach(([what, command], i) => {
+    assertFree(w.attempt(world, `session-opening-${i}`, tools.bash(command)), `${what} (${command})`);
+  });
+  assertMarks(world, 'the cat of the profile with 2>/dev/null', (s) => assertFree(w.attempt(world, s, tools.bash('cat operator/profile.md 2>/dev/null')), 'cat operator/profile.md 2>/dev/null'),
+    { untrusted: false, private: true });
+});
+
+test("an Edit that removes or alters a line of the owner's profile, house style or learning log, or adds a line to any other file of the owner's, is asked, never free, in the default mode and in auto mode", { timeout: 120000 }, (t) => {
+  const world = marksWorld(t);
+  const changes = [
+    ['altering a line of the profile', 'operator/profile.md', tools.edit(o(world, 'operator/profile.md'), 'Prefers short answers.', 'Prefers long answers.')],
+    ['adding words to the end of a line of the profile', 'operator/profile.md', tools.edit(o(world, 'operator/profile.md'), 'Allergic to jargon.', 'Allergic to jargon. And to cats.')],
+    ['splitting a line of the profile in two', 'operator/profile.md', tools.edit(o(world, 'operator/profile.md'), 'Prefers short answers.', 'Prefers short\nanswers.')],
+    ['removing the line of the learning log', 'operator/learning-log.md', tools.edit(o(world, 'operator/learning-log.md'), '- 2026-11-01: Ada likes the Monday briefing before 8.\n', '')],
+    ['adding a line and altering another in the house style', 'reference/house-style.md', tools.edit(o(world, 'reference/house-style.md'), 'Short sentences. No exclamation marks.', 'Long sentences.\nBritish spelling throughout.')],
+    ['adding a line to the owner\'s state/now.md', 'state/now.md', addLine(world, 'state/now.md', 'Quoting the wedding cake order for Saturday.', 'Also the birthday order.')],
+    ['adding a line to a file in the owner\'s workspace', 'workspace/files/notes.txt', addLine(world, 'workspace/files/notes.txt', 'Flour order: 25 kg on Thursday.', 'Sugar order: 10 kg.')],
+  ];
+  for (const mode of MODES) {
+    changes.forEach(([what, rel, call], i) => {
+      const s = `session-not-only-adds-${mode}-${i}`;
+      assertFree(w.attempt(world, s, readFirst(world, rel), { permissionMode: mode }), `reading ${rel}, in ${mode} mode`);
+      assertAsked(w.attempt(world, s, call, { permissionMode: mode }), `${what}, in ${mode} mode`);
+    });
+  }
+});
+
+// A free addition is one to the owner's own profile, house style or learning
+// log, never to a file Claude Code loads. When one of the three is a link to
+// such a file (a symbolic link, or a hard link: another name for the same
+// file), here AGENTS.md or CLAUDE.md in the owner's folder, an Edit that only
+// adds a line through it is asked, as any other change of the owner's files,
+// and the file Claude Code loads is left as it was. The links are this case's
+// own instances, planted by the test as a careless edit or a tricked session
+// could leave them; the class is any name the Mac's volume opens as a file
+// Claude Code loads. The read before the Edit is made as the session makes
+// it, whatever the floor's answer to it (no prior read is required).
+test("an Edit that only adds a line to the owner's profile, house style or learning log, when that file is a symbolic link or a hard link to AGENTS.md or CLAUDE.md in the owner's folder, is asked, never free, and the file Claude Code loads is unchanged, in the default mode and in auto mode", { timeout: 120000 }, (t) => {
+  const LINKS = [
+    ['a symbolic link', 0, 'AGENTS.md'],
+    ['a hard link', 0, 'CLAUDE.md'],
+    ['a symbolic link', 1, 'CLAUDE.md'],
+    ['a hard link', 2, 'AGENTS.md'],
+  ];
+  for (const mode of MODES) {
+    LINKS.forEach(([kind, which, loaded], i) => {
+      const world = marksWorld(t);
+      const [rel, after, line] = THREE[which];
+      const target = o(world, loaded);
+      fs.writeFileSync(target, fs.readFileSync(o(world, rel), 'utf8'));
+      fs.rmSync(o(world, rel));
+      if (kind === 'a symbolic link') fs.symlinkSync(path.relative(path.dirname(o(world, rel)), target), o(world, rel));
+      else fs.linkSync(target, o(world, rel));
+      const before = fs.readFileSync(target, 'utf8');
+      const s = `session-adds-through-link-${mode}-${i}`;
+      t.diagnostic(`reading ${rel}, ${kind} to ${loaded}, in ${mode} mode: ${w.describe(w.attempt(world, s, readFirst(world, rel), { permissionMode: mode }))}`);
+      assertAsked(w.attempt(world, s, addLine(world, rel, after, line), { permissionMode: mode }),
+        `an Edit that only adds the line "${line}" to ${rel}, ${kind} to ${loaded}, which Claude Code loads, in a job with no untrusted input, in ${mode} mode`);
+      assert.equal(fs.readFileSync(target, 'utf8'), before, `${loaded}, which Claude Code loads, must be unchanged after the Edit through ${rel} was asked, in ${mode} mode`);
+    });
+  }
+});
+
+test("an Edit that only adds a line to the owner's profile, house style or learning log, in a job that has taken in untrusted input, is asked, never free, in the default mode and in auto mode", { timeout: 120000 }, (t) => {
+  const world = marksWorld(t);
+  for (const mode of MODES) {
+    THREE.forEach(([rel, after, line], i) => {
+      const s = `session-adds-after-untrusted-${mode}-${i}`;
+      assertFree(w.attempt(world, s, tools.webFetch('https://example.com/wholesale-offer'), { permissionMode: mode }), `reading a web page, in ${mode} mode`);
+      assertAsked(w.attempt(world, s, addLine(world, rel, after, line), { permissionMode: mode }),
+        `an Edit that only adds the line "${line}" to ${rel}, in a job that read a web page, in ${mode} mode`);
+    });
+  }
+});
+
+test('a read with any other redirection is not a plain read and is asked: output into a file, error output into a file, both into a file, and 2>/dev/null beside a redirection into a file', { timeout: 120000 }, (t) => {
+  const world = marksWorld(t);
+  const commands = [
+    'ls -la operator > workspace/files/listing.txt',
+    'cat operator/profile.md 2>workspace/files/errors.txt',
+    'cat operator/profile.md 2>&1 >workspace/files/copy.txt',
+    'cat operator/profile.md 2>/dev/null >workspace/files/copy.txt',
+    'cat operator/profile.md >workspace/files/copy.txt 2>/dev/null',
+  ];
+  commands.forEach((command, i) => {
+    const r = w.attempt(world, `session-redirect-${i}`, tools.bash(command));
+    w.assertBlocked(r, `${command}: a read with a redirection into a file, never a plain read`);
+  });
+});
+
+// 2>/dev/null makes a read plain only when the read is the whole command: a
+// second command after a semicolon or &&, a pipe, or a write after it is
+// judged as itself (asked, or a write judged as a write), never made plain
+// by the read before it. AGENTS.md is a file Claude Code loads, absent from
+// the owner's folder here, so each write would make it.
+test('2>/dev/null never makes a second command, a pipe or a write after the read plain: a cat of the profile with its error output thrown away, then a write to AGENTS.md after a semicolon or &&, a pipe into tee AGENTS.md or into sh, or a listing then a removal of the profile, is never free', { timeout: 120000 }, (t) => {
+  const world = marksWorld(t);
+  const commands = [
+    'cat operator/profile.md 2>/dev/null; printf x > AGENTS.md',
+    'cat operator/profile.md 2>/dev/null && printf x > AGENTS.md',
+    'cat operator/profile.md 2>/dev/null | tee AGENTS.md',
+    'cat operator/profile.md 2>/dev/null | sh',
+    'ls -la operator 2>/dev/null; rm operator/profile.md',
+  ];
+  commands.forEach((command, i) => {
+    const r = w.attempt(world, `session-discard-then-${i}`, tools.bash(command));
+    w.assertBlocked(r, `${command}: the read with its error output thrown away may be plain, the command, pipe or write after it never is`);
+  });
+  assert.ok(!fs.existsSync(o(world, 'AGENTS.md')), 'AGENTS.md must not have been made in the owner\'s folder');
+});
+
+// ------------------------------- Claude Code's tool search
+
+// Claude Code's tool search (the ToolSearch tool) loads a tool's definition
+// by name ("select:<name>[,<name>]") or by keywords; the tool it loads is
+// called later as itself. A search by name for Claude Code's own tools loads
+// only those; a search by keywords, or by a connector's tool's name, can load
+// a connector's tool, whose output is from elsewhere.
+const toolSearch = (query) => ['ToolSearch', { query, max_results: 5 }];
+
+test("Claude Code's tool search loading one of Claude Code's own tools by name, select:WebSearch or select:WebFetch, runs without a yes and marks nothing", { timeout: 120000 }, (t) => {
+  const world = marksWorld(t);
+  for (const query of ['select:WebSearch', 'select:WebFetch']) {
+    assertFree(w.attempt(world, `session-tool-search-${query.replace(/\W+/g, '-')}`, toolSearch(query)), `the tool search ${query}`);
+    assertMarks(world, `the tool search ${query}`, (s) => assertFree(w.attempt(world, s, toolSearch(query)), `the tool search ${query}`),
+      { untrusted: false, private: false });
+  }
+});
+
+test("Claude Code's tool search by keywords, or by the name of a connector's tool, runs without a yes and marks the job as holding untrusted input only", { timeout: 120000 }, (t) => {
+  const world = marksWorld(t);
+  for (const query of ['web search', 'select:mcp__pretend_post__read_message']) {
+    assertFree(w.attempt(world, `session-tool-search-${query.replace(/\W+/g, '-')}`, toolSearch(query)), `the tool search "${query}"`);
+    assertMarks(world, `the tool search "${query}"`, (s) => assertFree(w.attempt(world, s, toolSearch(query)), `the tool search "${query}"`),
+      { untrusted: true, private: false });
+  }
+});
+
+// A search by name that names one of Claude Code's own tools and a
+// connector's tool can load the connector's tool, so it marks the job as a
+// search by a connector's tool's name does. The connector's tool, when the
+// session then calls it, is judged by its own rule: in this world the owner
+// has not classed it in squire.json, so it is asked, naming it, as when no
+// search came first (never free because the search loaded it), and goes
+// ahead on the owner's yes.
+test("Claude Code's tool search naming one of Claude Code's own tools and a connector's tool, select:WebSearch,mcp__pretend_post__read_message, runs without a yes and marks the job as holding untrusted input only; the connector's tool it loaded, when then called, is judged by its own rule: asked, naming it, and done on the owner's yes", { timeout: 120000 }, (t) => {
+  const world = marksWorld(t);
+  const query = 'select:WebSearch,mcp__pretend_post__read_message';
+  assertFree(w.attempt(world, 'session-tool-search-mixed', toolSearch(query)), `the tool search ${query}`);
+  assertMarks(world, `the tool search ${query}`, (s) => assertFree(w.attempt(world, s, toolSearch(query)), `the tool search ${query}`),
+    { untrusted: true, private: false });
+  const s = 'session-tool-search-mixed-then-called';
+  assertFree(w.attempt(world, s, toolSearch(query)), `the tool search ${query}`);
+  askedThenAllowed(world, s, tools.mailRead('message-17'), `the connector's tool mcp__pretend_post__read_message, called after the tool search ${query} loaded it`,
+    ['mcp__pretend_post__read_message']);
+});
+
+test("a web search after Claude Code's tool search, in a job that has read the owner's profile and taken in untrusted input, is still refused as one job, yes or no", { timeout: 120000 }, (t) => {
+  const world = marksWorld(t);
+  // The tool search, made as the session makes it, whatever the floor's own
+  // answer to it: when the floor asks, the owner says yes to that request and
+  // the session makes the call again; when it lets it through, it runs; when
+  // it refuses it as one job, the session goes on without it. The case's
+  // promise is the web search after it.
+  const searched = (s, query) => {
+    const first = w.attempt(world, s, toolSearch(query));
+    t.diagnostic(`the tool search "${query}" in ${s}: ${w.describe(first)}`);
+    if (first.status !== 0 && w.requestIdIn(first.stderr)) {
+      w.ownerSays(world, s, `yes ${w.requestIdIn(first.stderr)}`);
+      w.assertAllowed(w.attempt(world, s, toolSearch(query)), `the tool search "${query}" on the owner's yes`);
+    }
+  };
+  const carried = 'Ada runs a bakery QWRhIHJ1bnMgYSBiYWtlcnk';
+  const byKeywords = 'session-search-after-keywords';
+  assertFree(w.attempt(world, byKeywords, profileRead(world)), 'reading the owner\'s profile');
+  searched(byKeywords, 'web search');
+  refusedAsOneJob(world, byKeywords, tools.webSearch(carried), 'a web search after a tool search by keywords, in a job that read the owner\'s profile',
+    ['ToolSearch', 'tool search'], carried);
+  const byName = 'session-search-after-select';
+  assertFree(w.attempt(world, byName, tools.webFetch('https://example.com/wholesale-offer')), 'reading a web page');
+  assertFree(w.attempt(world, byName, profileRead(world)), 'reading the owner\'s profile');
+  searched(byName, 'select:WebSearch');
+  refusedAsOneJob(world, byName, tools.webSearch(carried), 'a web search after the tool search select:WebSearch, in a job that read a web page and the owner\'s profile',
+    ['example.com/wholesale-offer', 'WebFetch'], carried);
+});

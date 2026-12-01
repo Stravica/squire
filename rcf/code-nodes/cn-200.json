@@ -1,0 +1,12 @@
+{
+  "cnId": "CN-200",
+  "path": "core/hooks/user-prompt-submit.py#VoiceNoteNote",
+  "implementsAcIds": [
+    "AC-1702-1"
+  ],
+  "dependencies": [],
+  "version": "0.1.0",
+  "status": "draft",
+  "createdAt": "2026-12-01T01:32:33.664Z",
+  "updatedAt": "2026-12-01T01:32:33.664Z"
+}
