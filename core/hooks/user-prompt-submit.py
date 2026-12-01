@@ -387,6 +387,33 @@ class UsageNotes:
         return cls.CLEAR.format(path=note) if Runtime.update(config.home, 'handover.json', change) else None
 
 
+class VoiceNoteNote:
+    """Squire's note naming each recording the voice-notes job could not turn
+    into text, with the reason it kept, that this conversation has not been
+    told of (squire.VoiceNoteReasons): at the owner's message after the job
+    kept it, once. A conversation that started after it was kept was told at
+    its start (session-start.py). Never on a wake-up or a message that starts
+    with Squire's own note's opening words."""
+
+    @classmethod
+    def handle(cls, raw):
+        sys.path.insert(0, os.path.join(CORE, 'lib'))
+        from squire import Config, VoiceNoteReasons
+
+        event = json.loads(raw.decode('utf-8'))
+        if not isinstance(event, dict) or event.get('hook_event_name') != 'UserPromptSubmit':
+            return
+        prompt, session = event.get('prompt'), event.get('session_id')
+        if not isinstance(prompt, str) or not isinstance(session, str) or not session or not OwnerAnswer.own(prompt):
+            return
+        home = Config().home
+        found = VoiceNoteReasons.found(home)
+        if not found:
+            return
+        for line in VoiceNoteReasons.lines(VoiceNoteReasons.untold(home, session, found)):
+            print(line)
+
+
 class FirstConversationMark:
     """The guided first conversation's record (squire.FirstConversation),
     marked at each of the owner's own messages, never a "Squire wake-up:"
@@ -411,7 +438,7 @@ if __name__ == '__main__':
         raw = sys.stdin.buffer.read()
     except Exception:
         raw = b''
-    for handler in (OwnerAnswer, ReleaseNote, UsageNotes, FirstConversationMark):
+    for handler in (OwnerAnswer, ReleaseNote, UsageNotes, VoiceNoteNote, FirstConversationMark):
         try:
             handler.handle(raw)
         except Exception:
