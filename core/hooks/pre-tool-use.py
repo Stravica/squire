@@ -45,8 +45,8 @@ PYTHON = '/usr/bin/python3'
 
 try:
     sys.path.insert(0, os.path.join(CORE, 'lib'))
-    from squire import (HEAVY_JOBS, WINDOWS, Config, Ledger, Paths, Record, Runtime, SquireError, paced_windows,
-                        percent_words, read_usage, reset_words, second_yes_needed, youtube_link)
+    from squire import (HEAVY_JOBS, WINDOWS, Config, FirstConversation, Ledger, Paths, Record, Runtime, SquireError,
+                        paced_windows, percent_words, read_usage, reset_words, second_yes_needed, youtube_link)
 except Exception:
     sys.stderr.write("Squire's safety floor cannot load its core library, so this tool call is blocked.\n")
     sys.exit(2)
@@ -67,14 +67,31 @@ class ShellCommand:
     """A Bash command as zsh reads it, split into its simple commands, each
     a list of words. It is plain when it holds nothing but words joined by
     ;, &&, || or |: no redirection, no substitution, no subshell, no
-    background job, one line, every quote closed."""
+    background job, one line, every quote closed. One redirection alone is
+    read through: 2>/dev/null, written so, at the end of a command that is
+    otherwise one plain read (a command of Floor.LISTED or Floor.TEXT) and
+    nothing else. Throwing a read's error output away writes nothing, so the
+    command is that read (discards is then True); anywhere else it is a
+    redirection like any other. The floor keeps that reading only for the
+    first conversation's opening look at its own files (Floor.opening_look);
+    any other read with it is judged as written."""
 
     WORD_CHARS = set('/._-+,:@%=')
     ENDS = set(' \t\n\r;&|<>()')
+    DISCARD = re.compile(r'(.*?\S)[ \t]+2>/dev/null[ \t]*', re.S)
 
-    def __init__(self, text):
+    def __init__(self, text, discard=True):
         self.plain = True
         self.segments = [[]]
+        self.discards = False
+        found = self.DISCARD.fullmatch(text) if discard and isinstance(text, str) else None
+        if found:
+            read = ShellCommand(found.group(1), discard=False)
+            if read.plain and len(read.segments) == 1 \
+                    and os.path.basename(str(read.segments[0][0])) in Floor.LISTED | set(Floor.TEXT):
+                self.segments = read.segments
+                self.discards = True
+                return
         chars, literal, started = [], True, False
 
         def end():
@@ -1663,6 +1680,11 @@ class Floor:
             verdict = 'ask' if held['private'] else 'free'
         if verdict == 'search':
             verdict = 'ask' if held['untrusted'] and held['private'] else 'free'
+        if verdict == 'adds':
+            # Lines added to the owner's own profile, house style or learning
+            # log are free until the job holds untrusted input; from then on
+            # what is added may be another's words, so it is asked.
+            verdict = 'ask' if held['untrusted'] else 'free'
         if verdict == 'free' and not (self.records_run(tool) and not Record.writable(self.owner)):
             for kind, source in taints:
                 ledger.taint(session, kind, source, now)
@@ -1765,6 +1787,8 @@ class Floor:
                 if loads is None:
                     return 'free', '', []
                 return 'ask', f'{tool} {given}{loads}', []
+            if tool == 'Edit' and self.only_adds(path, data):
+                return 'adds', f'{tool} {given}', []
             return 'ask', f'{tool} {given}', []
         if tool == 'WebFetch':
             url = self.field(data, 'url')
@@ -1804,6 +1828,35 @@ class Floor:
             return 'never', self.NEVER_SPEND, []
         # A tool the floor does not know: it cannot tell what the tool reads.
         return 'ask', what, [('untrusted', tool), ('private', tool)]
+
+    def only_adds(self, path, data):
+        """True for an Edit that only adds lines to the owner's profile,
+        house style or learning log, as the guided first conversation keeps
+        them (FirstConversation.KEPT): the file is that one, by its own name
+        in the owner's folder, a plain file with no other name (no symbolic
+        or hard link); its old_string is found in it once, ending a line, and
+        its new_string is that old_string whole, then a new line, then the
+        lines added. Every line the file had stays whole and in its place."""
+        old, new = data.get('old_string'), data.get('new_string')
+        if not isinstance(old, str) or not isinstance(new, str) or not old or data.get('replace_all') \
+                or not new.startswith(old + '\n') or len(new) == len(old) + 1:
+            return False
+        for rel in FirstConversation.KEPT:
+            named = os.path.join(self.owner, rel)
+            if not path or Paths.fold(path) != Paths.fold(Paths.canonical(named, self.cwd)):
+                continue
+            try:
+                st = os.lstat(named)
+                with open(named, 'rb') as f:
+                    text = f.read().decode('utf-8')
+            except (OSError, UnicodeDecodeError):
+                return False
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or Paths.fold(os.path.realpath(named)) != Paths.fold(named):
+                return False
+            at = text.find(old)
+            end = at + len(old)
+            return at >= 0 and text.find(old, at + 1) < 0 and (end == len(text) or text[end] == '\n')
+        return False
 
     def connector_class(self, tool):
         """'read' or 'draft' when the owner's own squire.json, read now, names
@@ -2037,6 +2090,8 @@ class Floor:
         if self.CLAUDE.search(command) and self.SPENDING.search(command):
             return 'never', self.NEVER_SPEND, []
         shell = ShellCommand(command)
+        if shell.discards and not self.opening_look(shell.segments[0]):
+            shell = ShellCommand(command, discard=False)
         if self.names_website(shell):
             return 'never', WebsiteCommand.never(self).format(what=command), []
         verdicts = [self.judge_argv(argv, shell.plain) for argv in shell.segments]
@@ -2063,6 +2118,28 @@ class Floor:
         if self.target_unread(shell):
             what += '\n' + self.CANNOT_TELL
         return 'ask', what, taints + run
+
+    def opening_look(self, argv):
+        """True for the first conversation's opening look at its own files: a
+        read whose every word after the command's name that is not an option
+        names one of the files it keeps (FirstConversation.KEPT) or the
+        folder holding one, in the owner's folder, and that names at least
+        one. A read of anything else, or of nothing named, is not."""
+        places = set()
+        for rel in FirstConversation.KEPT:
+            named = os.path.join(self.owner, rel)
+            places |= {Paths.fold(named), Paths.fold(os.path.dirname(named))}
+        paths = [word for word in argv[1:] if not str(word).startswith('-')]
+        if not paths:
+            return False
+        for word in paths:
+            try:
+                where = Paths.canonical(str(word), self.cwd) if getattr(word, 'literal', True) else None
+            except (TypeError, ValueError, OSError):
+                return False
+            if where is None or Paths.fold(where) not in places:
+                return False
+        return True
 
     def removes_record(self, shell):
         """True when a program that removes or moves names Squire's record or
