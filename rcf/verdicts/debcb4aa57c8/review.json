@@ -1,0 +1,46 @@
+{
+  "verdictVersion": 1,
+  "stage": "review",
+  "head": "debcb4aa57c8afbc1c9728e63fe6842e9fab7fbd",
+  "fbsIds": [
+    "FBS-014",
+    "FBS-002",
+    "FBS-003",
+    "FBS-004",
+    "FBS-013",
+    "FBS-015",
+    "FBS-001",
+    "FBS-008",
+    "FBS-009",
+    "FBS-011"
+  ],
+  "touchedAcIds": [
+    "AC-201-9",
+    "AC-201-10",
+    "AC-201-11",
+    "AC-201-12",
+    "AC-401-1",
+    "AC-201-3",
+    "AC-1401-3",
+    "AC-1401-8",
+    "AC-1901-2",
+    "AC-1901-16",
+    "AC-1901-17",
+    "AC-1901-18",
+    "AC-1901-7",
+    "AC-1702-1",
+    "AC-1801-1"
+  ],
+  "code": "FINDINGS",
+  "adequacy": "PASS",
+  "findings": [
+    {
+      "id": "F-1",
+      "locus": "build",
+      "acId": "AC-1901-16",
+      "text": "With a request open, a reply such as yup, yess, y or alright, go ahead counts as no answer, so nothing is allowed by it, but Squire says nothing about it in that turn; the owner is not told that the reply did not count and is not asked again in plain words"
+    }
+  ],
+  "recordedBy": "reviewer",
+  "recordedAt": "2026-12-01T04:31:54.152Z"
+}
