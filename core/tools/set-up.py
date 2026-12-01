@@ -73,12 +73,22 @@ class Windows:
     # it replaces stays up that long, so both are on screen for a moment,
     # while the work goes on.
     DRAWN = 1.0
+    # A window that asks the owner something opens only once the window under
+    # it has been up for the measured bound on a window coming to the front
+    # after its osascript starts (2.17 seconds), with START allowed for that
+    # osascript to start once it is asked for (a convention, not measured), so
+    # the asking window is the last to come forward and stays in front until
+    # it is answered; the window under it stays up, so a window is on screen
+    # when the owner answers.
+    FORWARD = 2.17
+    START = 0.5
     CLOSE_WITHIN = 2
 
     def __init__(self, log, now=None):
         self.log = log
         self.now = now
         self.up = None
+        self.up_at = None
         self.pending = []
 
     @staticmethod
@@ -99,7 +109,11 @@ class Windows:
 
     def show(self, title, text, buttons=('OK',), default=None, answer=False, takes_place=False):
         """The window, waited for; with takes_place, the progress window on
-        screen closes once this one is drawn."""
+        screen closes once this one is drawn; otherwise it asks the owner
+        something and opens over the progress window once that one has come
+        forward."""
+        if not takes_place:
+            self.forward_last()
         try:
             shown = subprocess.Popen(self.args(title, text, buttons, default, answer), cwd='/', env=System.env(),
                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -135,7 +149,7 @@ class Windows:
         except OSError as e:
             self.log(f'window "{TITLES["progress"]}" could not be shown ({type(e).__name__})')
             return
-        before, self.up = self.up, shown
+        before, self.up, self.up_at = self.up, shown, time.monotonic()
         self.keep_now(text, address)
         once = threading.Lock()
 
@@ -150,6 +164,18 @@ class Windows:
         later.daemon = True
         self.pending.append((later, drawn))
         later.start()
+
+    def forward_last(self):
+        """Before a window that asks the owner something: the progress window
+        left up counted come forward, asked for START and FORWARD ago, then
+        every hand-over done (FORWARD is past DRAWN, so each has had its own
+        time), so nothing comes forward after the asking window while it
+        waits and no moment passes with no window."""
+        if self.up is not None and self.up_at is not None and self.up.poll() is None:
+            left = self.up_at + self.START + self.FORWARD - time.monotonic()
+            if left > 0:
+                time.sleep(left)
+        self.settle()
 
     def settle(self):
         """Every hand-over still waiting for its window to be counted drawn
@@ -182,7 +208,7 @@ class Windows:
 
     def close_progress(self):
         self.settle()
-        before, self.up = self.up, None
+        before, self.up, self.up_at = self.up, None, None
         if before is not None:
             self.close(before)
 
@@ -797,7 +823,10 @@ class SetUp:
         if self.ready_lines:
             text += '\n\nThe health check also says:\n' + '\n'.join(self.ready_lines)
         self.log('ready')
-        self.windows.show(TITLES['ready'], text, ('OK',), takes_place=True)
+        # The last window waits for the owner's OK as an asking window does:
+        # it opens once the progress window under it has come forward, which
+        # stays up under it until the owner answers.
+        self.windows.show(TITLES['ready'], text, ('OK',))
         self.windows.close_progress()
 
 
