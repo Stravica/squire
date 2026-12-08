@@ -1,17 +1,17 @@
 'use strict';
 
-// Overlays at the floor's paths: an overlay in the owner's folder at the path
-// of a core file is ignored, so the floor behaves as core's, and Squire's
-// health check names it. The health check is core's own entry point:
+// Overlays at core's paths: Squire reads core only from core itself, so the
+// floor behaves as core's, and Squire's health check names each overlay with
+// the route that changes core (a change made in core stays and is named).
+// The health check is core's own entry point:
 //
 //   core/tools/health.py
 //
-// It prints one line per overlay it ignores,
+// It prints one line per overlay at a core path,
 //
-//   ignored: overlay/<path relative to the core root> (safety floor)
+//   overlay: overlay/<path relative to the core root> in your folder sits at ...
 //
-// every one of them, and exits 1 when it prints any and 0 when none. In this
-// round every core path is a safety floor path. There is one overlay form,
+// every one of them, and exits 1 when it prints any and 0 when none. There is one overlay form,
 // overlay/<path relative to the core root>; a file at overlay/core/<path>
 // overlays nothing, and add-ons are never overlays. No floor entry point
 // reads overlay/ or add-ons/.

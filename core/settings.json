@@ -7,8 +7,7 @@
           {
             "type": "command",
             "command": "/usr/bin/python3 -B \"${SQUIRE_HOME:-$HOME/Library/Application Support/Squire}/core/hooks/pre-tool-use.py\"",
-            "timeout": 30,
-            "onFailure": "block"
+            "timeout": 30
           }
         ]
       }

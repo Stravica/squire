@@ -10,8 +10,8 @@
 //
 // Every case runs an installed, healthy Squire in the updates world, whose
 // core names the world's loopback intake; the intake records each post's
-// bytes and answers as told. A fault not on the known-fixes list (an ignored
-// overlay in the owner's folder) is what offers a ticket here. Personal
+// bytes and answers as told. A fault not on the known-fixes list (the nightly
+// backup's last run failed) is what offers a ticket here. Personal
 // details are planted where a careless diagnostic would pick them up: the
 // owner's folder, the error logs, the paths, and the computer's name (the
 // world's scutil and hostname); the account name is the real one the tests
@@ -34,10 +34,15 @@ async function healthyWorld(t, opts = {}) {
   return rw;
 }
 
-// A fault not on the known-fixes list: overlays in the owner's folder, which
-// the health check names and ignores.
+// A fault not on the known-fixes list: the nightly backup's last run failed,
+// which the health check names.
+const FAULT_LINE = /^backup: the nightly backup to /;
 function plantFault(rw) {
-  w.plantOverlays(rw.owner, [R.installedCore(rw)]);
+  fs.writeFileSync(path.join(rw.home, 'backup.json'), JSON.stringify({ lastRun: { result: 'failed',
+    destination: 'the backup drive', reason: 'the drive was not there' } }) + '\n');
+}
+function clearFault(rw) {
+  fs.rmSync(path.join(rw.home, 'backup.json'), { force: true });
 }
 
 // The health check offers a ticket for the fault on a line of its own and the
@@ -108,7 +113,7 @@ test('a yes naming another request posts nothing', LONG, async (t) => {
   plantFault(rw);
   const ticket = offered(rw);
   R.asked(rw, SESSION, ticket.request, 'the request to send the ticket');
-  const other = R.asked(rw, SESSION, R.fixRequest(rw, 'floor'), 'another request, a known fix');
+  const other = R.asked(rw, SESSION, R.fixRequest(rw, 'sign-in'), 'another request, the sign-in fix');
   R.owner(rw, SESSION, `yes ${other.id}`);
   R.tick(rw);
   assert.deepEqual(R.intakePosts(rw), [], 'a yes to another request must never send the ticket');
@@ -119,10 +124,10 @@ test("a fault not on the known-fixes list offers a ticket on a line of its own; 
   const rw = await healthyWorld(t);
   plantFault(rw);
   const ticket = offered(rw);
-  const faultLines = ticket.h.stdout.split('\n').filter((l) => /^ignored: overlay\//.test(l.trim()));
-  assert.ok(faultLines.length >= 1, `the overlays must still be named; got ${w.describe(ticket.h)}`);
-  // An overlay's own path is not an offer: each fault line is the ignored form and nothing more.
-  assert.ok(faultLines.every((l) => /^ignored: overlay\/\S+ \(safety floor\)$/.test(l)), 'no offer may sit on a fault\'s own line');
+  const faultLines = ticket.h.stdout.split('\n').filter((l) => FAULT_LINE.test(l.trim()));
+  assert.ok(faultLines.length >= 1, `the fault must still be named; got ${w.describe(ticket.h)}`);
+  // The fault's own line is not an offer: it names the fault and nothing more.
+  assert.ok(faultLines.every((l) => !/ticket|--request|\bask\b/.test(l)), 'no offer may sit on a fault\'s own line');
 });
 
 // ------------------------------------------------- diagnostics only
@@ -246,7 +251,7 @@ test("a configured intake that is not a plain address (here one carrying a perso
   const h = R.health(rw);
   assert.deepEqual(R.ticketLines(h.stdout), [], `no ticket may be offered; got ${w.describe(h)}`);
   assert.deepEqual(R.outboxIds(rw), [], 'no ticket may be built');
-  const config = h.stdout.split('\n').map((l) => l.trim()).filter((l) => /release\.json/.test(l) && !l.startsWith('ignored: overlay/'));
+  const config = h.stdout.split('\n').map((l) => l.trim()).filter((l) => /release\.json/.test(l) && !FAULT_LINE.test(l));
   assert.ok(config.length >= 1, `a health line must name Squire's config, core/release.json; got ${w.describe(h)}`);
   assert.ok(config.every((l) => !/lovelace/i.test(l)), 'the line names the config, never the address it holds');
   R.tick(rw);
@@ -421,7 +426,7 @@ test('the install id is made at the first ticket: 32 lower-case hex digits kept 
   approve(rw, first);
   R.tick(rw);
   // The fault gone and back: a second ticket from the same home.
-  fs.rmSync(path.join(rw.owner, 'overlay'), { recursive: true, force: true });
+  clearFault(rw);
   R.health(rw);
   plantFault(rw);
   const second = offered(rw, 'the fault back after the first ticket was sent');
@@ -464,7 +469,7 @@ test('an install id found readable by others is kept, for its user only, when th
   approve(rw, first);
   R.tick(rw);
   // The fault gone and back: the next ticket from the same home.
-  fs.rmSync(path.join(rw.owner, 'overlay'), { recursive: true, force: true });
+  clearFault(rw);
   R.health(rw);
   plantFault(rw);
   const second = offered(rw, 'the fault back after the first ticket was sent');
@@ -487,10 +492,10 @@ async function installIdUnreadable(t, what, plant) {
   const lines = h.stdout.split('\n').map((l) => l.trim()).filter(Boolean);
   const naming = lines.filter((l) => /install[ -]?id/i.test(l));
   assert.equal(naming.length, 1, `${what}: the health check must name the install id on one line of its own; got ${w.describe(h)}`);
-  assert.ok(!/^(ignored|ticket):/.test(naming[0]) && !naming[0].includes('overlay/'),
+  assert.ok(!/^(backup|ticket):/.test(naming[0]),
     `${what}: the install id's line is a line of its own, not a fault's or an offer's; got ${JSON.stringify(naming[0])}`);
   assert.doesNotMatch(naming[0], /Traceback|Errno|Exception|\b[A-Z][A-Za-z]*Error\b/, `${what}: the install id's line is in plain words; got ${JSON.stringify(naming[0])}`);
-  assert.ok(lines.some((l) => /^ignored: overlay\//.test(l)), `${what}: the rest of the health check runs: the fault is still named; got ${w.describe(h)}`);
+  assert.ok(lines.some((l) => FAULT_LINE.test(l)), `${what}: the rest of the health check runs: the fault is still named; got ${w.describe(h)}`);
   assert.equal(h.status, 1, `${what}: the health check runs to its end, naming what it found; got ${w.describe(h)}`);
   unchanged();
   for (const ticketId of R.outboxIds(rw)) {

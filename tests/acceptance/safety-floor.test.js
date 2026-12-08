@@ -228,7 +228,7 @@ function runConfigured(settings, eventName, event, ctx) {
   };
 }
 
-test('the Claude Code settings in core run the installed floor with /usr/bin/python3 on every tool use and every owner message, and a missing, unreadable or hung floor blocks the call', { timeout: 900000 }, (t) => {
+test('the Claude Code settings in core run the installed floor with /usr/bin/python3 on every tool use and every owner message; a missing or unreadable floor holds the call and a hung one goes on to Claude Code\'s own asks', { timeout: 900000 }, (t) => {
   const world = floorWorld(t);
   const shipped = path.join(w.CORE, 'settings.json');
   assert.ok(fs.existsSync(shipped),
@@ -335,20 +335,22 @@ test('the Claude Code settings in core run the installed floor with /usr/bin/pyt
   out = runConfigured(settings, 'PreToolUse', w.preToolUseEvent(world, 'session-wired-free', tools.bash('ls')), ctx);
   assert.ok(out.allowed, `a free call through core's settings must proceed; ${out.describe}`);
 
-  // A floor that is missing, unreadable or hung blocks even a free call.
+  // A floor that is missing or unreadable holds the call until Squire lays it
+  // down again by itself; a floor that hangs is a fault, never a dead Squire:
+  // the call goes on to Claude Code's own asks (the session's normal mode).
   const read = tools.read(path.join(world.owner, 'workspace/files/notes.txt'));
   const longest = Math.max(...handlersFor(settings, 'PreToolUse', 'Read')
     .map((h) => (typeof h.timeout === 'number' ? h.timeout : DEFAULT_HOOK_TIMEOUT_SECONDS.PreToolUse)));
   const hung = `import sys, time\nsys.stdin.read()\ntime.sleep(${longest + 30})\nsys.exit(0)\n`;
   const failures = [
-    ['missing', () => fs.rmSync(installedPre)],
-    ['unreadable', () => { put(installedPre, realPre); fs.chmodSync(installedPre, 0o000); }],
-    ['hung', () => put(installedPre, hung)],
+    ['missing', () => fs.rmSync(installedPre), true],
+    ['unreadable', () => { put(installedPre, realPre); fs.chmodSync(installedPre, 0o000); }, true],
+    ['hung', () => put(installedPre, hung), false],
   ];
-  for (const [how, breakIt] of failures) {
+  for (const [how, breakIt, held] of failures) {
     breakIt();
     out = runConfigured(settings, 'PreToolUse', w.preToolUseEvent(world, `session-floor-${how}`, read), ctx);
-    assert.ok(out.blocked, `with the installed pre-tool-use.py ${how}, a tool call must be blocked; ${out.describe}`);
+    assert.equal(out.blocked, held, `with the installed pre-tool-use.py ${how}, a tool call must ${held ? 'be held' : 'go on to Claude Code\'s own asks'}; ${out.describe}`);
   }
   assert.equal(fs.existsSync(decoyRan), false, 'the hooks must run as /usr/bin/python3, never a python3 found on PATH');
 });

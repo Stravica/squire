@@ -189,8 +189,12 @@ test("after a signed update, the floor fix lays down the current kept release, n
   const { rw, release } = await appUpdated(t);
   const floorFile = path.join(R.installedCore(rw), 'hooks', 'config-change.py');
   fs.appendFileSync(floorFile, '# one line more\n');
-  const a = R.asked(rw, SESSION, R.fixRequest(rw, 'floor'), 'the floor fix');
-  R.owner(rw, SESSION, `yes ${a.id}`);
+  // The fix the owner asks for runs with no ask; its request keeps it wanted.
+  w.assertAllowed(w.attempt(rw.world, SESSION, w.tools.bash(R.fixRequest(rw, 'floor')), { env: R.env(rw), coreDir: R.installedCore(rw) }),
+    'the floor fix runs with no ask');
+  const wanted = w.runPython(rw.world, path.join(rw.home, 'core', 'tools', 'health.py'), ['--request', 'floor'],
+    { cwd: '/', env: R.env(rw), timeout: 60000 });
+  assert.equal(wanted.status, 0, `the request keeps the floor fix wanted; got ${w.describe(wanted)}`);
   R.tick(rw);
   assert.ok(fs.readFileSync(floorFile).equals(fs.readFileSync(path.join(release.core, 'hooks', 'config-change.py'))),
     'the floor fix must lay down the current kept release, the signed update, never the app\'s older core');
@@ -1415,8 +1419,12 @@ test("under a launchd that ends a stopped agent's process group, the known floor
   const rw = await modelWorld(t);
   const floorFile = path.join(R.installedCore(rw), 'hooks', 'config-change.py');
   fs.appendFileSync(floorFile, '# one line more\n');
-  const a = R.asked(rw, `${SESSION}-fix`, R.fixRequest(rw, 'floor'), 'the floor fix');
-  R.owner(rw, `${SESSION}-fix`, `yes ${a.id}`);
+  // The fix the owner asks for runs with no ask; its request keeps it wanted.
+  w.assertAllowed(w.attempt(rw.world, `${SESSION}-fix`, w.tools.bash(R.fixRequest(rw, 'floor')), { env: R.env(rw), coreDir: R.installedCore(rw) }),
+    'the floor fix runs with no ask');
+  const wanted = w.runPython(rw.world, path.join(rw.home, 'core', 'tools', 'health.py'), ['--request', 'floor'],
+    { cwd: '/', env: R.env(rw), timeout: 60000 });
+  assert.equal(wanted.status, 0, `the request keeps the floor fix wanted; got ${w.describe(wanted)}`);
   R.tick(rw);
   assert.ok(fs.readFileSync(floorFile).equals(fs.readFileSync(path.join(rw.appCore, 'hooks', 'config-change.py'))),
     'the scheduler\'s run must lay core down again from the release');

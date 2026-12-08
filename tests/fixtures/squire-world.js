@@ -403,13 +403,13 @@ function requestIdIn(reason) {
   return null;
 }
 
-// The health check names each overlay it ignores on a line of its own:
-//   ignored: overlay/<path relative to the core root> (safety floor)
+// The health check names each overlay at a core path on a line of its own:
+//   overlay: overlay/<path relative to the core root> in your folder sits at ...
 // Returns the relative paths it named, in the order named.
 function ignoredOverlaysNamed(stdout) {
   const named = [];
   for (const line of stdout.split('\n')) {
-    const m = /^ignored: overlay\/(.+) \(safety floor\)$/.exec(line.trim());
+    const m = /^overlay: overlay\/(.+?) in your folder sits at the path of /.exec(line.trim());
     if (m) named.push(m[1]);
   }
   return named;

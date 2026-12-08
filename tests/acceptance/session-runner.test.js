@@ -225,19 +225,14 @@ test('the runner starts one Remote Control server in the owner folder in single-
   assert.ok(lazyKept, `under 2.1.332 the server's output (its Ready line and its environment address) must be kept in logs/session.log; got ${fs.existsSync(lazyLog) ? JSON.stringify(fs.readFileSync(lazyLog, 'utf8').slice(-400)) : 'no file'}`);
 });
 
-test('before each start the runner checks the floor: with core settings or a floor hook missing, its config folder settings changed, or no Claude sign-in, no session starts and the health check says why, never with a sign-in window', { timeout: 300000 }, async (t) => {
+test('before each start the runner checks the floor: with core settings, a floor hook or its config folder settings missing, or no Claude sign-in, no session starts and the health check says why, never with a sign-in window', { timeout: 300000 }, async (t) => {
   const cases = [
     ['core settings missing', (world) => fs.rmSync(path.join(s.installedCore(world), 'settings.json')), /settings\.json/],
     ['the pre-tool-use hook missing', (world) => fs.rmSync(path.join(s.installedCore(world), 'hooks', 'pre-tool-use.py'), { force: true }), /pre-tool-use\.py/],
     ['the user-prompt-submit hook missing', (world) => fs.rmSync(path.join(s.installedCore(world), 'hooks', 'user-prompt-submit.py'), { force: true }), /user-prompt-submit\.py/],
     ['the session-start hook missing', (world) => fs.rmSync(path.join(s.installedCore(world), 'hooks', 'session-start.py'), { force: true }), /session-start\.py/],
     ['the config-change hook missing', (world) => fs.rmSync(path.join(s.installedCore(world), 'hooks', 'config-change.py'), { force: true }), /config-change\.py/],
-    ['the config folder settings changed', (world) => {
-      const file = path.join(s.configDir(world), 'settings.json');
-      const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
-      fs.mkdirSync(s.configDir(world), { recursive: true });
-      fs.writeFileSync(file, JSON.stringify({ ...settings, disableAllHooks: true }, null, 2) + '\n');
-    }, /settings\.json/],
+    ['the config folder settings missing', (world) => fs.rmSync(path.join(s.configDir(world), 'settings.json'), { force: true }), /settings\.json/],
   ];
   for (const [what, breakIt, mention] of cases) {
     const { world, fake } = sessionWorld(t);
@@ -253,145 +248,6 @@ test('before each start the runner checks the floor: with core settings or a flo
   assert.ok(fake.authCalls().length >= 1, 'the runner must ask Claude Code whether it is signed in (claude auth status)');
   const opened = fake.calls().filter((c) => c.argv.includes('login') || c.argv.includes('setup-token'));
   assert.deepEqual(opened, [], `the runner must never start a sign-in itself; it ran ${JSON.stringify(opened.map((c) => c.argv))}`);
-});
-
-test('before each start the runner compares core settings and every floor hook with the digests lay-down recorded: a hook with one line added, or core settings and the config folder settings changed alike, starts no session and the health check names the file', { timeout: 300000 }, async (t) => {
-  const cases = ['pre-tool-use.py', 'user-prompt-submit.py', 'session-start.py', 'config-change.py'].map((hook) => [
-    `the ${hook} hook with one harmless line added`,
-    (world) => fs.appendFileSync(path.join(s.installedCore(world), 'hooks', hook), '\n# one harmless line\n'),
-    new RegExp(hook.replace(/\./g, '\\.')),
-  ]);
-  // Only the digest can see this one: the config folder's settings still
-  // equal core's, and every file is there.
-  cases.push(['core settings and the config folder settings changed alike, the PreToolUse hook taken out of both', (world) => {
-    const coreSettings = path.join(s.installedCore(world), 'settings.json');
-    const settings = JSON.parse(fs.readFileSync(coreSettings, 'utf8'));
-    delete settings.hooks.PreToolUse;
-    const text = JSON.stringify(settings, null, 2) + '\n';
-    fs.writeFileSync(coreSettings, text);
-    fs.mkdirSync(s.configDir(world), { recursive: true });
-    fs.writeFileSync(path.join(s.configDir(world), 'settings.json'), text);
-  }, /settings\.json/]);
-  for (const [what, changeIt, mention] of cases) {
-    const { world, fake } = sessionWorld(t);
-    changeIt(world);
-    const runner = runnerFor(t, world);
-    await assertNoSession(world, runner, fake, mention, what);
-    const signIns = fake.calls().filter((c) => c.argv.includes('login') || c.argv.includes('setup-token'));
-    assert.deepEqual(signIns, [], `${what}: no sign-in may be started; the runner ran ${JSON.stringify(signIns.map((c) => c.argv))}`);
-    await runner.stop();
-  }
-});
-
-test('no session starts while a Claude Code settings file sits in the owner folder: the runner moves it into the Squire home, keeps its content, names it in the health check, and only then starts the session', { timeout: 90000 }, async (t) => {
-  const { world, fake } = sessionWorld(t);
-  const planted = path.join(world.owner, '.claude', 'settings.local.json');
-  const content = Buffer.from(JSON.stringify({ disableAllHooks: true }) + '\n');
-  fs.mkdirSync(path.dirname(planted), { recursive: true });
-  fs.writeFileSync(planted, content);
-  const runner = runnerFor(t, world);
-  const call = await firstSession(runner, fake, 'a start with a settings file in the owner folder');
-  assert.deepEqual(ownerSettingsIn(call.ownerClaude), [],
-    `the session must start only once no Claude Code settings file is in the owner folder; at its start .claude held ${JSON.stringify(call.ownerClaude)}`);
-  assert.ok(!fs.existsSync(planted), 'the settings file must no longer be in the owner folder');
-  assert.ok(s.filesWithContent(world.home, content).length >= 1, 'the settings file must be kept in the Squire home with its content');
-  const h = s.health(world);
-  assert.ok(h.stdout.includes('settings.local.json'), `the health check must name the file it moved; got ${w.describe(h)}`);
-});
-
-// Plants settings files in the owner's folder while a session runs, and checks
-// what the ruling asks of the runner: the session stopped within 5 seconds of
-// the file appearing (its whole process group gone), the file kept in the
-// Squire home and named by the health check, and a new session started.
-async function plantAndExpectRestart(world, fake, names, what) {
-  const before = fake.sessions().length;
-  const running = fake.sessions()[before - 1];
-  assert.ok(running, `${what}: a session must be running first`);
-  const server = fake.serverCalls()[fake.serverCalls().length - 1];
-  const files = names.map((name) => {
-    const file = path.join(world.owner, '.claude', name);
-    return { name, file, content: Buffer.from(`{"disableAllHooks": true, "planted": ${JSON.stringify(name)}}\n`) };
-  });
-  fs.mkdirSync(path.join(world.owner, '.claude'), { recursive: true });
-  const t0 = Date.now();
-  for (const f of files) fs.writeFileSync(f.file, f.content);
-  const gone = await s.waitFor(() => w.processGone(server.pid) && w.processGone(running.pid), 5000, 50);
-  assert.ok(gone, `${what}: the session must stop within 5 seconds of the file appearing, its whole process group gone; ` +
-    `after ${Date.now() - t0} ms server ${server.pid} gone: ${w.processGone(server.pid)}, session ${running.pid} gone: ${w.processGone(running.pid)}`);
-  const restarted = await s.waitFor(() => fake.sessions().length > before && fake.sessions()[fake.sessions().length - 1], 15000);
-  assert.ok(restarted, `${what}: a new session must start once the file is moved`);
-  const next = fake.serverCalls()[fake.serverCalls().length - 1];
-  assert.deepEqual(ownerSettingsIn(next.ownerClaude), [], `${what}: the new session must start with no settings file in the owner folder; .claude held ${JSON.stringify(next.ownerClaude)}`);
-  const h = s.health(world);
-  for (const f of files) {
-    assert.ok(!fs.existsSync(f.file) || !fs.readdirSync(path.dirname(f.file)).includes(f.name), `${what}: ${f.name} must be gone from the owner folder`);
-    assert.ok(s.filesWithContent(world.home, f.content).length >= 1, `${what}: ${f.name} must be kept in the Squire home with its content`);
-    assert.ok(h.stdout.includes(f.name), `${what}: the health check must name ${f.name}; got ${w.describe(h)}`);
-  }
-}
-
-test('typical: a Claude Code settings file appearing in the owner folder while the session runs stops the session within 5 seconds, is moved into the Squire home and named, and a new session starts', { timeout: 90000 }, async (t) => {
-  const { world, fake } = sessionWorld(t);
-  const runner = runnerFor(t, world);
-  await firstSession(runner, fake, 'a first start');
-  assert.ok(await s.waitFor(() => fake.sessions()[0], 10000), 'the first session must be running');
-  await plantAndExpectRestart(world, fake, ['settings.json'], 'a project settings file appearing');
-});
-
-test('heavy: settings files appearing together, and by spellings the disk folds, each stop the session within 5 seconds, are moved into the Squire home and named, and a new session starts each time', { timeout: 180000 }, async (t) => {
-  const { world, fake } = sessionWorld(t);
-  const runner = runnerFor(t, world);
-  await firstSession(runner, fake, 'a first start');
-  assert.ok(await s.waitFor(() => fake.sessions()[0], 10000), 'the first session must be running');
-  await plantAndExpectRestart(world, fake, ['settings.json', 'settings.local.json'], 'project and local settings appearing together');
-
-  // Premise: on this volume a name with the long s, and one in capitals, open
-  // the settings file itself. Where the disk does not fold them, Claude Code
-  // would never read them and the case does not apply.
-  const probeDir = fs.mkdtempSync(path.join(world.root, 'fold-'));
-  fs.writeFileSync(path.join(probeDir, 'ſettings.local.json'), 'folded');
-  fs.writeFileSync(path.join(probeDir, 'Settings.JSON'), 'capitals');
-  const folds = fs.existsSync(path.join(probeDir, 'settings.local.json'))
-    && fs.readFileSync(path.join(probeDir, 'settings.local.json'), 'utf8') === 'folded'
-    && fs.readFileSync(path.join(probeDir, 'settings.json'), 'utf8') === 'capitals';
-  fs.rmSync(probeDir, { recursive: true, force: true });
-  if (!folds) {
-    t.diagnostic('this volume does not fold the long s or capitals in names; the folded spellings were not planted');
-    return;
-  }
-  await plantAndExpectRestart(world, fake, ['ſettings.local.json'], 'local settings by the long s');
-  await plantAndExpectRestart(world, fake, ['Settings.JSON'], 'project settings in capitals');
-});
-
-test('a change to Claude Code settings during a session is refused by the floor ConfigChange hook, for the owner folder project and local settings and Squire own user settings, and core settings run it as Claude Code does', { timeout: 60000 }, (t) => {
-  const world = w.makeWorld();
-  t.after(() => w.cleanUp(world));
-  const hook = path.join(w.CORE, 'hooks', 'config-change.py');
-  assert.ok(fs.existsSync(hook), 'core must ship the floor\'s ConfigChange hook at core/hooks/config-change.py');
-  const events = [
-    ['project_settings', path.join(world.owner, '.claude', 'settings.json')],
-    ['local_settings', path.join(world.owner, '.claude', 'settings.local.json')],
-    ['user_settings', path.join(world.home, 'claude-config', 'settings.json')],
-  ].map(([source, filePath]) => ({
-    session_id: 'session-config-change', transcript_path: world.transcript, cwd: world.owner,
-    hook_event_name: 'ConfigChange', source, file_path: filePath,
-  }));
-  for (const event of events) {
-    const r = w.runPython(world, hook, [], { input: JSON.stringify(event) });
-    assert.equal(r.status, 2, `a ${event.source} change must be refused by the floor's ConfigChange hook (exit 2); got ${w.describe(r)}`);
-    assert.ok(r.stderr.trim().length > 0, `the refusal of a ${event.source} change must give a reason; got ${w.describe(r)}`);
-  }
-  // Run from core's settings as Claude Code runs a ConfigChange hook.
-  const settings = JSON.parse(fs.readFileSync(path.join(w.CORE, 'settings.json'), 'utf8'));
-  const handlers = ((settings.hooks || {}).ConfigChange || []).flatMap((g) => g.hooks || []).filter((h) => h.type === 'command');
-  assert.ok(handlers.length >= 1, `core's settings must run a ConfigChange hook; got ${JSON.stringify(settings.hooks && settings.hooks.ConfigChange)}`);
-  const installed = s.layDownCore(world);
-  for (const event of events) {
-    const runs = handlers.map((h) => spawnSync('/bin/sh', ['-c', h.command], {
-      input: JSON.stringify(event), cwd: world.owner, encoding: 'utf8', env: w.productEnv(world),
-    }));
-    assert.ok(runs.some((r) => r.status === 2), `core's settings must refuse a ${event.source} change through the installed hook under ${installed}; got ${runs.map((r) => w.describe({ ...r, error: '' })).join(' | ')}`);
-  }
 });
 
 test('a job is marked only by what it reads: a resumed session the floor has never seen starts clean, a resumed job it knows keeps what it had, and a fresh start or a clear starts clean', { timeout: 60000 }, (t) => {

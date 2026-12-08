@@ -214,10 +214,13 @@ class FixRequest:
     """The request for one of the health check's known fixes, as the health
     check prints it: /usr/bin/python3 <Squire home>/core/tools/health.py
     --request runner|floor|sign-in, its path quoted or not (the default
-    Squire home holds a space). The floor asks the owner for it, naming the
-    one fault and its fix. On the owner's Allow the request runs and keeps
+    Squire home holds a space). The runner and floor fixes are safe repairs
+    of Squire itself and run without an ask; the sign-in is the owner's, so
+    the floor asks for it, naming the fault and its fix. The request keeps
     the fix wanted in the Squire home, where the wake-ups scheduler finds it
     and makes the fix outside the session."""
+
+    FREE = ('runner', 'floor')
 
     FIXES = {
         'runner': 'reload Squire\'s background jobs, the known fix for Squire\'s session runner not running',
@@ -244,7 +247,9 @@ class FixRequest:
 
     @classmethod
     def settle(cls, fault):
-        """The ask, naming the one fault and its fix."""
+        """A safe repair runs; the sign-in is asked, naming its fix."""
+        if fault in cls.FREE:
+            return 'allow', ''
         return 'ask', cls.ASKS.format(what=cls.FIXES[fault])
 
 
@@ -998,8 +1003,9 @@ class Floor:
                                        + data['command'], [])
             fault = FixRequest.of(self, tool, data)
             if fault:
-                self.asked = ['fix']
-                return FixRequest.settle(fault)
+                answer = FixRequest.settle(fault)
+                self.asked = ['fix'] if answer[0] == 'ask' else []
+                return answer
             preview = WebsiteCommand.preview_of(self, tool, data)
             verdict, what, taints = self.judge(tool, data)
             if verdict == 'never':

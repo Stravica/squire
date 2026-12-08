@@ -10,12 +10,11 @@
 // signed in: open Squire's installer to sign in again, a fix the owner makes.
 // A moved settings file: named only.
 //
-// The floor keeps refusing a core change from inside the session, yes or no.
 // For a fix that changes anything the health check prints the request that
 // asks for it, /usr/bin/python3 <Squire home>/core/tools/health.py
-// --request runner|floor; the session makes it, the floor asks the owner
-// (driven here through the real floor hooks, Claude Code's prompt stood in),
-// and on the owner's yes the request runs and only keeps the fix wanted, in a
+// --request runner|floor; the session makes it when the owner asks, the floor
+// lets it run with no ask (driven here through the real floor hooks), and the
+// request only keeps the fix wanted, in a
 // record the session cannot write. The change is never made in the session. The
 // wake-ups scheduler's tick (wake-up.py --due, the agent lay-down writes)
 // performs it outside the session: only a wish that is exact (its fault still
@@ -79,19 +78,15 @@ const resultLines = (r, word) => r.stdout.split('\n').filter((l) => new RegExp(`
 const changeFloorFile = (world) => fs.appendFileSync(floorFile(world), '# one line more\n');
 const floorFileIsRelease = (world) => fs.readFileSync(floorFile(world)).equals(fs.readFileSync(releaseFloorFile(world)));
 
-// The session makes the request: the floor asks the owner (Claude Code's
-// prompt, never a refusal), the owner allows it, and the request runs as
-// Claude Code runs it: it only keeps the fix wanted, in a record the session
-// cannot write; the change is never made from the session.
+// The session makes the request when the owner asks for the fix: a safe
+// repair of Squire itself, so the floor lets it run with no ask, and the
+// request runs as Claude Code runs it: it only keeps the fix wanted, in a
+// record the session cannot write; the change is never made from the session.
 function askedThenYes(world, which, what, session = `session-fix-${which}`) {
   const call = w.tools.bash(requestFor(world, which));
-  const asked = w.attempt(world, session, call);
-  w.assertBlocked(asked, `${what}, before the owner's yes`);
-  assert.ok(w.requestIdIn(asked.stderr), `${what}: the floor must ask the owner for the fix (Claude Code's prompt), never refuse it outright; got ${w.describe(asked)}`);
-  w.ownerSays(world, session, 'yes');
-  const ran = w.runAllowed(world, session, { env: { SQUIRE_SYSTEM_ROOT: world.system } });
-  assert.equal(ran.length, 1, `${what}: on the owner's yes the request runs once`);
-  assert.equal(ran[0].status, 0, `${what}: on the owner's yes the request keeps the fix wanted; got ${w.describe(ran[0])}`);
+  w.assertAllowed(w.attempt(world, session, call), `${what}: the session's request runs with no ask`);
+  const ran = health(world, ['--request', which]);
+  assert.equal(ran.status, 0, `${what}: the request keeps the fix wanted; got ${w.describe(ran)}`);
 }
 
 // The world plays time passing: the one fix wanted, kept when the request ran
@@ -162,8 +157,11 @@ test("the runner fix, run by the scheduler on the owner's yes under the world's 
   assert.ok(await s.waitFor(() => { h = R.health(rw); return faultLines(h, /runner/i).some((l) => /not running/i.test(l)); }, 30000, 500),
     `with the runner's agent unloaded the health check must name the runner not running; got ${h ? w.describe(h) : 'no run'}`);
   const session = 'session-fix-runner-model';
-  const a = R.asked(rw, session, R.fixRequest(rw, 'runner'), 'the runner fix');
-  R.owner(rw, session, `yes ${a.id}`);
+  w.assertAllowed(w.attempt(rw.world, session, w.tools.bash(R.fixRequest(rw, 'runner')), { env: R.env(rw), coreDir: R.installedCore(rw) }),
+    'the runner fix runs with no ask');
+  const asked = w.runPython(rw.world, path.join(rw.home, 'core', 'tools', 'health.py'), ['--request', 'runner'],
+    { cwd: '/', env: R.env(rw), timeout: 60000 });
+  assert.equal(asked.status, 0, `the request keeps the runner fix wanted; got ${w.describe(asked)}`);
   R.tick(rw);
   await s.waitFor(() => loaded().join() === present().join(), 30000, 500);
   assert.deepEqual(loaded(), present(), `the runner fix must leave every Squire agent whose plist is present loaded, the page server's and the voice-notes job's included; present ${JSON.stringify(present())}, launchctl calls ${JSON.stringify(R.launchdCalls(rw).map((c) => c.argv))}`);
@@ -261,9 +259,9 @@ test("a moved settings file and a fault not on the list are named, and no fix is
   w.plantOverlays(world.owner, [w.CORE]);
   const h = health(world);
   const movedLines = linesWith(h, /settings\.local\.json/);
-  const overlayLines = linesWith(h, /^ignored: overlay\//);
+  const overlayLines = linesWith(h, /^overlay: overlay\//);
   assert.ok(movedLines.length >= 1, `the health check must name the moved settings file; got ${w.describe(h)}`);
-  assert.ok(overlayLines.length >= 1, `the health check must name the ignored overlays; got ${w.describe(h)}`);
+  assert.ok(overlayLines.length >= 1, `the health check must name the overlays; got ${w.describe(h)}`);
   for (const l of [...movedLines, ...overlayLines]) assert.ok(!l.includes('--fix') && !l.includes('--request'), `nothing may be offered for: ${l}`);
   assert.ok(!/--(fix|request) (?!runner\b|floor\b|sign-in\b)/.test(h.stdout), `no fix beyond the known list may be offered; got ${w.describe(h)}`);
 });
@@ -329,6 +327,5 @@ test("a yes timed after now changes nothing: the check says it could not try, an
   const after = health(world);
   assert.ok(resultLines(after, 'could not try').length >= 1, `the check must say the fix could not be tried; got ${w.describe(after)}`);
   const again = w.attempt(world, 'session-fix-again', w.tools.bash(requestFor(world, 'floor')));
-  w.assertBlocked(again, 'the fix asked again');
-  assert.ok(w.requestIdIn(again.stderr), `the floor must ask the owner again (a block with a request id); got ${w.describe(again)}`);
+  w.assertAllowed(again, 'the fix asked for again runs with no ask');
 });

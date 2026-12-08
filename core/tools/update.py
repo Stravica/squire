@@ -389,7 +389,7 @@ class HealthLines:
     WITHIN = 120
     FAULTS = (('floor:', 'floor'), ('agents:', 'agents'), ('sign-in:', 'sign-in'), ('runner:', 'runner'),
               ('release:', 'release'), ('no session:', 'runner'))
-    OTHERS = ('ignored:', 'moved:', 'backup:', 'compaction window:', 'cannot confirm the compaction window:', 'update:',
+    OTHERS = ('overlay:', 'settings:', 'ignored:', 'moved:', 'backup:', 'compaction window:', 'cannot confirm the compaction window:', 'update:',
               'ticket:', 'fixed:', 'still:', 'could not try:', 'config:', 'claude code:')
 
     @classmethod

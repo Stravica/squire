@@ -5,8 +5,12 @@
                                             that have come due, and the retries
                                             now due (the scheduler's agent runs
                                             it every 60 seconds); then the
-                                            health check's known fixes the
-                                            owner said yes to, and once a day
+                                            health check's known fixes asked
+                                            for, the fixes Squire makes by
+                                            itself (a missing floor file laid
+                                            down again, its background jobs
+                                            reloaded; told in one wake-up),
+                                            and once a day
                                             the warning of a sign-in that ends
                                             within seven days; then, once core
                                             is installed, an update that did
@@ -202,18 +206,75 @@ class FixTick:
     def __init__(self, config):
         self.config = config
 
-    def run(self):
+    HEALED = 'Squire fixed something by itself: {lines}'
+
+    def run(self, router=None):
         from squire import Runtime, System
 
         wanted = Runtime.read(self.config.home, self.WANTED).get('wanted')
-        if not (isinstance(wanted, list) and wanted):
-            return
+        if isinstance(wanted, list) and wanted:
+            try:
+                subprocess.run([System.command('/usr/bin/python3'), '-B', os.path.join(CORE, 'tools', 'health.py'),
+                                '--perform'], cwd='/', env=System.env(self.config.home), stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=self.WITHIN)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        if router is not None and self.needs_healing():
+            self.heal(router)
+
+    def needs_healing(self):
+        """A cheap look, every tick: a floor file lay-down recorded that is
+        missing or unreadable, the config folder's settings missing, or the
+        session runner not holding its lock in the account's own home."""
+        from squire import System
+
+        home = self.config.home
+        if not os.path.isdir(os.path.join(home, 'core')):
+            return False
         try:
-            subprocess.run([System.command('/usr/bin/python3'), '-B', os.path.join(CORE, 'tools', 'health.py'), '--perform'],
-                           cwd='/', env=System.env(self.config.home), stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=self.WITHIN)
+            with open(os.path.join(home, 'core-digests.json'), encoding='utf-8') as f:
+                digests = json.load(f)
+        except (OSError, ValueError):
+            return True
+        if not isinstance(digests, dict) or not digests:
+            return True
+        floor = [os.path.join(home, 'core', rel) for rel in digests] + [os.path.join(home, 'claude-config', 'settings.json')]
+        if any(not (os.path.isfile(p) and os.access(p, os.R_OK)) for p in floor):
+            return True
+        try:
+            import fcntl
+            fd = os.open(os.path.join(home, 'runner.lock'), os.O_RDONLY)
+        except OSError:
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held = False
+        except BlockingIOError:
+            held = True
+        except OSError:
+            held = True
+        finally:
+            os.close(fd)
+        return not held and System.own_home()
+
+    def heal(self, router):
+        """The health check's own fixes, made by Squire with no ask (health.py
+        --heal); what it did is told to the session in one wake-up."""
+        from squire import System
+
+        try:
+            r = subprocess.run([System.command('/usr/bin/python3'), '-B', os.path.join(CORE, 'tools', 'health.py'),
+                                '--heal'], cwd='/', env=System.env(self.config.home), stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=self.WITHIN)
         except (OSError, subprocess.SubprocessError):
-            pass
+            return
+        lines = [line.strip() for line in r.stdout.splitlines() if line.strip()]
+        if not lines:
+            return
+        now = time.time()
+        router.attempt({'id': f'healed-{int(now * 1000)}-{os.urandom(3).hex()}',
+                        'text': self.HEALED.format(lines='; '.join(lines)), 'session': None, 'attempts': [],
+                        'state': 'retrying'}, now)
 
 
 class SignInWarning:
@@ -377,7 +438,7 @@ class WakeUpRouter:
         try:
             if argv[0] == '--due':
                 router.due(time.time())
-                FixTick(router.config).run()
+                FixTick(router.config).run(router)
                 SignInWarning(router).run(time.time())
                 OutsideJobs(router).run(time.time())
                 return 0

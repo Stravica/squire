@@ -7,12 +7,15 @@ It keeps one Claude Code Remote Control session running in the owner's
 folder, under the owner's own Claude sign-in, with Squire's safety floor in
 it. One runner at a time: a second one exits.
 
-Before each start it moves any Claude Code settings file out of the owner's
-folder, then checks the floor: core's settings and the four floor hooks
-present and as lay-down recorded them, the config folder's settings equal to
-core's, a claude it can trust, and a Claude sign-in. When any of these
-fails, no session starts, the health check says why and the runner exits
-non-zero (its agent runs it again).
+Before each start it checks that the floor is there: core's settings, the
+four floor hooks, the record of their digests and the config folder's
+settings present and readable, a claude it can trust, and a Claude sign-in.
+When any of these fails, no session starts, the health check says why and
+the runner exits non-zero (its agent runs it again); a missing floor file is
+laid down again by the wake-ups scheduler by itself. The owner's own changes
+stay: Claude Code settings files in the owner's folder apply, and a floor
+file or the config folder's settings changed since lay-down start the session
+as they are, each named by the health check with its way back.
 
 Before each start it writes the Squire's name and personality from the
 owner's squire.json into CLAUDE.md in Squire's config folder, and the
@@ -22,9 +25,7 @@ conversation (no phone step done) and no session has yet been recorded in
 the Squire home, it holds its lock and starts no session; set-up opened
 again later never holds it.
 
-While the session runs it looks for a settings file every second: one
-appearing stops the session (its whole process group), is moved and named,
-and a new session starts. A server is judged live by evidence, never by its
+A server is judged live by evidence, never by its
 wording alone: its process alive, and a bridge pointer written after its
 start naming its pid, or a session record written since its start; a
 connected word (Connected or Reconnected) is a fast path only. A server is
@@ -37,12 +38,10 @@ starts; one stopped after it was live leaves nothing.
 """
 
 import fcntl
-import hashlib
 import json
 import os
 import pwd
 import re
-import shutil
 import signal
 import stat
 import subprocess
@@ -54,11 +53,15 @@ CORE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 
 class FloorCheck:
-    """The floor's files in the installed core, against the digests lay-down
-    recorded, and the config folder's settings against core's."""
+    """The floor's files in the installed core and the config folder's
+    settings: each must be there and readable for a session to start. A file
+    the owner (or anything else) changed is not a problem here: the session
+    starts with it as it is, and the health check names it with its way
+    back."""
 
     FILES = ('settings.json', 'hooks/pre-tool-use.py', 'hooks/user-prompt-submit.py', 'hooks/session-start.py',
              'hooks/config-change.py')
+    LAID_AGAIN = 'Squire lays it down again by itself within a minute'
 
     def __init__(self, home):
         self.home = home
@@ -72,65 +75,22 @@ class FloorCheck:
             if not isinstance(digests, dict):
                 raise ValueError
         except (OSError, ValueError):
-            digests = None
             found.append('no session: the record of the floor\'s digests (core-digests.json in the Squire home) '
-                         'is missing or unreadable; lay core down again')
+                         f'is missing or unreadable; {self.LAID_AGAIN}')
         for rel in self.FILES:
             try:
                 with open(os.path.join(self.core, rel), 'rb') as f:
-                    digest = hashlib.sha256(f.read()).hexdigest()
+                    f.read()
             except OSError:
-                found.append(f'no session: the floor file core/{rel} is missing; lay core down again')
-                continue
-            if digests is not None and digests.get(rel) != digest:
-                found.append(f'no session: the floor file core/{rel} has changed since core was laid down; '
-                             'lay core down again')
+                found.append(f'no session: the floor file core/{rel} is missing or unreadable; {self.LAID_AGAIN}')
         settings = os.path.join(self.home, 'claude-config', 'settings.json')
-        if not self.same_json(settings, os.path.join(self.core, 'settings.json')):
-            found.append('no session: Claude Code\'s settings for Squire (claude-config/settings.json) are missing '
-                         'or differ from core\'s settings.json; lay core down again')
-        return found
-
-    @staticmethod
-    def same_json(a, b):
         try:
-            with open(a, encoding='utf-8') as fa, open(b, encoding='utf-8') as fb:
-                return json.load(fa) == json.load(fb)
+            with open(settings, encoding='utf-8') as f:
+                json.load(f)
         except (OSError, ValueError):
-            return False
-
-
-class OwnerSettings:
-    """Claude Code settings files in the owner's folder, by any spelling the
-    disk folds to their names: none may sit there while the session runs."""
-
-    NAMES = ('settings.json', 'settings.local.json')
-
-    def __init__(self, owner, home):
-        self.folder = os.path.join(owner, '.claude')
-        self.kept = os.path.join(home, 'moved-settings')
-
-    def present(self):
-        from squire import Paths
-
-        try:
-            names = os.listdir(self.folder)
-        except OSError:
-            return []
-        return [n for n in names if Paths.fold(n) in self.NAMES]
-
-    def move(self):
-        """Moves each into a folder of its own in the Squire home; returns the
-        names it could not move."""
-        stuck = []
-        for name in self.present():
-            try:
-                os.makedirs(self.kept, mode=0o700, exist_ok=True)
-                into = tempfile.mkdtemp(prefix=time.strftime('%Y%m%dT%H%M%SZ-', time.gmtime()), dir=self.kept)
-                shutil.move(os.path.join(self.folder, name), os.path.join(into, name))
-            except OSError:
-                stuck.append(name)
-        return stuck
+            found.append('no session: Claude Code\'s settings for Squire (claude-config/settings.json) are missing '
+                         f'or unreadable; {self.LAID_AGAIN}')
+        return found
 
 
 class Claude:
@@ -353,7 +313,6 @@ class Runner:
         self.owner = config.owner_folder
         self.state_file = os.path.join(self.home, 'runner.json')
         self.log = os.path.join(self.home, 'logs', 'session.log')
-        self.settings = OwnerSettings(self.owner, self.home)
         self.server = None
         self.lock = None
         self.offset = 0
@@ -395,9 +354,7 @@ class Runner:
             if self.awaiting_set_up():
                 time.sleep(self.TICK)
                 continue
-            problems = [f'no session: the Claude Code settings file .claude/{name} in the owner\'s folder could '
-                        'not be moved' for name in self.settings.move()]
-            problems = problems or FloorCheck(self.home).problems()
+            problems = FloorCheck(self.home).problems()
             claude = Claude(self.home)
             if not problems and not claude.path:
                 problems = ['no session: no claude Squire can trust at ~/.local/bin/claude, /usr/local/bin/claude or '
@@ -598,7 +555,7 @@ class Runner:
         ClaudeCode.record_once(self.home)
 
     def watch(self):
-        """Until the session must stop: 'settings', 'replace' or 'died'. Live
+        """Until the session must stop: 'replace' or 'died'. Live
         is judged again at every look; a server is replaced when, 60 seconds
         or more after its start, this look finds no evidence it is live, or
         when a disconnection line has had no connected word after it for 60
@@ -609,8 +566,6 @@ class Runner:
             if self.carried and self.session_since():
                 self.carried = []
                 self.write_json(self.state_file, {'problems': []})
-            if self.settings.present():
-                return 'settings'
             if self.server.poll() is not None:
                 if not ever_live and not self.live(self.status(), alive=False):
                     self.record_stopped()
