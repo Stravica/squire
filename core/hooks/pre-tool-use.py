@@ -923,6 +923,9 @@ class Floor:
                     'owner\'s own message answers Squire. Nothing ran: {what}')
     NEVER_FORGED = ('Squire\'s safety floor: the session never runs Squire\'s hooks or its lay-down itself, yes or no: '
                     'only the owner\'s own message answers Squire. Nothing ran: {what}')
+    NEVER_UPDATE = ('Squire\'s safety floor: the session may never run Squire\'s update tool, yes or no. Squire\'s updates '
+                    'install only from Squire Update on the owner\'s Mac; when a release is waiting, tell the owner to '
+                    'open Squire Update there. Nothing ran.')
     # Cloudflare's API host, and the paths on it that change what the account
     # pays.
     CLOUDFLARE_API = re.compile(r'(?<![A-Za-z0-9.-])api\.cloudflare\.com\.?(?::\d+)?(/[^\s\'"\\)]*)?', re.IGNORECASE)
@@ -1312,8 +1315,9 @@ class Floor:
         if Paths.fold(os.path.basename(self.config.ledger_path)) in Paths.fold(command):
             return 'never', self.NEVER_LEDGER.format(what=command), []
         verdicts = [self.judge_argv(argv, shell.plain) for argv in shell.segments]
-        if any(v[0] == 'never' for v in verdicts):
-            return 'never', self.NEVER_FORGED.format(what=command), []
+        never = next((v for v in verdicts if v[0] == 'never'), None)
+        if never:
+            return 'never', never[1] or self.NEVER_FORGED.format(what=command), []
         taints = [t for v in verdicts for t in v[2]]
         if self.names_website(shell) and re.search(r'\bdeploy\b', command):
             return 'ask:live', command, taints
@@ -1370,6 +1374,13 @@ class Floor:
         own_tool = bool(script) and any(Paths.within(script, os.path.join(core, 'tools')) for core in self.cores)
         elsewhere = os.path.basename(argv[0]) in self.LISTED and not self.is_mac_command(argv[0])
         free = self.is_free(argv) and not elsewhere
+        if not free or not plain:
+            # Squire's update tool, named in any word or inside a word a shell
+            # runs: never run from the session. Updates install only from
+            # Squire Update on the owner's Mac.
+            pieces = [p for t in argv for p in re.split(r'[\s()|<>;&`\'"=]+', t) if p]
+            if any(self.is_update_tool(p) for p in (self.path(t, strict=False) for t in pieces) if p):
+                return 'never', self.NEVER_UPDATE, []
         if (not free or not plain) and self.runs_for_owner(argv):
             return 'never', '', []
         every = argv[1:] + [Word(t.split('=', 1)[1], getattr(t, 'literal', True)) for t in argv[1:] if '=' in t]
@@ -1396,6 +1407,12 @@ class Floor:
         taints = [('untrusted' if kind == 'unresolved' else kind, s)
                   for kind, s in self.marks(argv, words, recursive)]
         return 'free', '', taints
+
+    def is_update_tool(self, path):
+        """Squire's update tool: update.py in the floor (the installed core,
+        a kept release, the hook's own core), its name folded as the volume
+        folds it."""
+        return Paths.fold(os.path.basename(path)) == 'update.py' and self.is_floor(path)
 
     def answers_for_owner(self, path):
         """True for a path that, run by the session, could stand in for the
