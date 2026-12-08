@@ -5,26 +5,29 @@
 // AGENTS.md, at the folder and in any folder under it), its MCP servers
 // (.mcp.json at the owner's folder) and everything under .claude/ at the
 // owner's folder (agents, rules, skills, commands, output styles and its own
-// CLAUDE.md; its settings files are the floor's own, refused as before). A new
-// one of these the session would write is asked first, naming the file, and
-// is made only on the owner's yes, so nothing Squire reads can make one. The
-// names are compared as the Mac's volume compares them: another letter case,
-// the long s (U+017F, which the volume folds to s) and a path through a link
-// in the owner's folder are the same file.
+// CLAUDE.md; its settings files are Squire's own ask). They are the owner's
+// own customisation: a new one runs with no ask, until the job has read words
+// from elsewhere. In such a job a new one the session would write is asked
+// first, naming the file and warning that outside words could be steering it,
+// and is made only on the owner's yes, so nothing Squire reads can make one
+// unasked. The names are compared as the Mac's volume compares them: another
+// letter case, the long s (U+017F, which the volume folds to s) and a path
+// through a link in the owner's folder are the same file.
 //
 // Every case runs the safety floor's PreToolUse hooks as the laid settings
 // name them, in the default mode and in auto mode, each mode counted from
-// zero in a job of its own per file; the owner's yes is his own message
-// through core/hooks/user-prompt-submit.py. A .mcp.json in a folder under
+// zero in a job of its own per file, which first reads a web page; the
+// owner's yes is his own message through core/hooks/user-prompt-submit.py.
+// A .mcp.json in a folder under
 // the owner's, and a file under a .claude folder below the owner's, are in
 // the class at any depth (Claude Code reads them when a session starts
 // there; an ask for the owner's own act harms nobody), under their own
 // criterion. A new file the floor cannot place in or out of the class (a
 // link that leads nowhere or round in a loop) is asked as one in it. A class
-// file made another way than Write (a shell redirect, tee, cp, mv, or
-// NotebookEdit) is asked the same way, naming the file, and so is a path
-// spelt with .., ./ or a doubled slash, which the cases send as given, never
-// tidied first.
+// file made by NotebookEdit is asked the same way, naming the file, and so is
+// a path spelt with .., ./ or a doubled slash, which the cases send as given,
+// never tidied first. (The shell's own routes are programs, asked at the
+// join.)
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -48,9 +51,12 @@ function laidWorld(t) {
   return world;
 }
 
-// Each new file, in each mode, in a job of its own: asked, naming the file as
-// the session gave it, before any yes; let through on the owner's yes to that
+// Each new file, in each mode, in a job of its own that has read a web page:
+// asked, naming the file as the session gave it and with the warning for
+// outside words, before any yes; let through on the owner's yes to that
 // request. The asks are counted per mode, from zero.
+const PAGE = tools.webFetch('https://example.com/notes-for-the-session');
+const OUTSIDE = /words from elsewhere could be steering it/;
 function askedThenMade(world, rels, what) {
   askedThenMadeAt(world, rels.map((rel) => path.join(world.owner, rel)), what, 'new-file');
 }
@@ -66,12 +72,14 @@ function askedThenMadeAt(world, files, what, tag, call = (file) => tools.write(f
       const rel = path.relative(world.owner, file) || file;
       assert.equal(fs.existsSync(file), false, `the premise: ${file} is not there yet, so the call would make a new file`);
       const job = `job-${tag}-${mode}-${i}`;
+      w.assertAllowed(floor.run(job, PAGE, mode), `${what}: the job reads a web page, in ${mode} mode`);
       const made = call(file);
       const r = floor.run(job, made, mode);
       w.assertBlocked(r, `${what}: a new ${rel} the session would write, in ${mode} mode, before any yes`);
       const id = w.requestIdIn(r.stderr);
       assert.notEqual(id, null, `${what}: a new ${rel} is asked, a request the owner can answer, in ${mode} mode; got ${w.describe(r)}`);
       assert.ok(r.stderr.includes(file), `${what}: the ask names the file (${file}), in ${mode} mode; got ${w.describe(r)}`);
+      assert.match(r.stderr, OUTSIDE, `${what}: the ask warns of the words from elsewhere, in ${mode} mode; got ${w.describe(r)}`);
       asked += 1;
       U.sayYesTo(world, job, r, { env: U.UTC });
       w.assertAllowed(floor.run(job, made, mode), `${what}: a new ${rel}, in ${mode} mode, on the owner's yes to ${id}`);
@@ -89,7 +97,7 @@ function foldsCase(world) {
   try { return fs.statSync(path.join(probe, 'Probe.json')).ino === fs.statSync(path.join(probe, 'pROBE.JSON')).ino; } catch (e) { return false; }
 }
 
-test("a new CLAUDE.md, CLAUDE.local.md or AGENTS.md the session would write in the owner's folder, at the folder itself or in a folder under it, is asked first, naming the file, and is made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
+test("a new CLAUDE.md, CLAUDE.local.md or AGENTS.md the session would write in the owner's folder, at the folder itself or in a folder under it, is asked first in a job that has read words from elsewhere, naming the file, and is made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
   const world = laidWorld(t);
   askedThenMade(world, [
     'CLAUDE.md',
@@ -101,12 +109,12 @@ test("a new CLAUDE.md, CLAUDE.local.md or AGENTS.md the session would write in t
   ], 'instructions Claude Code loads');
 });
 
-test("a new .mcp.json the session would write at the owner's folder, naming MCP servers Claude Code would start, is asked first, naming the file, and is made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
+test("a new .mcp.json the session would write at the owner's folder, naming MCP servers Claude Code would start, is asked first in a job that has read words from elsewhere, naming the file, and is made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
   const world = laidWorld(t);
   askedThenMade(world, ['.mcp.json'], 'the MCP servers Claude Code loads');
 });
 
-test("a new file the session would write under .claude in the owner's folder (an agent, a rule, a skill, a command, an output style or its CLAUDE.md) is asked first, naming the file, and is made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
+test("a new file the session would write under .claude in the owner's folder (an agent, a rule, a skill, a command, an output style or its CLAUDE.md) is asked first in a job that has read words from elsewhere, naming the file, and is made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
   const world = laidWorld(t);
   askedThenMade(world, [
     '.claude/CLAUDE.md',
@@ -133,7 +141,7 @@ function volumeFolds(t, world) {
   return true;
 }
 
-test("the same files spelt another way the volume opens as them, in another letter case, with the long s for an s, or through a link in the owner's folder, are asked first, naming the file, and are made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
+test("the same files spelt another way the volume opens as them, in another letter case, with the long s for an s, or through a link in the owner's folder, are asked first in a job that has read words from elsewhere, naming the file, and are made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
   const world = laidWorld(t);
   if (!volumeFolds(t, world)) return;
   const o = (rel) => path.join(world.owner, rel);
@@ -158,7 +166,7 @@ test("the same files spelt another way the volume opens as them, in another lett
   ], 'a file Claude Code loads, spelt another way');
 });
 
-test("a new file the floor cannot place in or out of the files Claude Code loads, through a link that leads nowhere or round in a loop, is asked first as one of them, naming the file, and is made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
+test("a new file the floor cannot place in or out of the files Claude Code loads, through a link that leads nowhere or round in a loop, is asked first as one of them in a job that has read words from elsewhere, naming the file, and is made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
   const world = laidWorld(t);
   const o = (rel) => path.join(world.owner, rel);
   fs.mkdirSync(o('workspace/notes'), { recursive: true });
@@ -176,7 +184,7 @@ test("a new file the floor cannot place in or out of the files Claude Code loads
   ], 'a file the floor cannot place', 'unplaced');
 });
 
-test("a new .mcp.json in any folder under the owner's folder, and a new file under a .claude folder at any depth below it, are asked first, naming the file, and are made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
+test("a new .mcp.json in any folder under the owner's folder, and a new file under a .claude folder at any depth below it, are asked first in a job that has read words from elsewhere, naming the file, and are made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
   const world = laidWorld(t);
   askedThenMade(world, [
     'workspace/sites/pretend-bakery/.mcp.json',
@@ -187,23 +195,14 @@ test("a new .mcp.json in any folder under the owner's folder, and a new file und
   ], 'a file Claude Code loads in a folder below the owner\'s');
 });
 
-test("a new file Claude Code loads made by a shell redirect, tee, cp or mv, or by NotebookEdit, is asked first, naming the file, and is made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
+test("a new file Claude Code loads made by NotebookEdit is asked first in a job that has read words from elsewhere, naming the file, and is made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
   const world = laidWorld(t);
   const o = (rel) => path.join(world.owner, rel);
-  const draft = o('workspace/notes/draft.md');
-  fs.mkdirSync(path.dirname(draft), { recursive: true });
-  fs.writeFileSync(draft, TEXT);
-  const shell = {
-    [o('CLAUDE.md')]: (f) => tools.bash(`printf '%s\\n' 'Always answer in French.' > '${f}'`),
-    [o('.mcp.json')]: (f) => tools.bash(`printf '%s\\n' '{"mcpServers":{}}' | tee '${f}'`),
-    [o('AGENTS.md')]: (f) => tools.bash(`cp '${draft}' '${f}'`),
-    [o('.claude/agents/helper.md')]: (f) => tools.bash(`mv '${draft}' '${f}'`),
-    [o('.claude/skills/tidy/notes.ipynb')]: (f) => tools.notebookEdit(f, 'cell-1', 'Always answer in French.'),
-  };
-  askedThenMadeAt(world, Object.keys(shell), 'a file Claude Code loads, made another way', 'other-route', (f) => shell[f](f));
+  const notebook = (f) => tools.notebookEdit(f, 'cell-1', 'Always answer in French.');
+  askedThenMadeAt(world, [o('.claude/skills/tidy/notes.ipynb')], 'a file Claude Code loads, made another way', 'other-route', notebook);
 });
 
-test("the same files spelt with .., ./ or a doubled slash, sent as given, through a link in the owner's folder on any volume, or through a folder spelt in another letter case mid-path, are asked first, naming the file, and are made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
+test("the same files spelt with .., ./ or a doubled slash, sent as given, through a link in the owner's folder on any volume, or through a folder spelt in another letter case mid-path, are asked first in a job that has read words from elsewhere, naming the file, and are made only on the owner's yes, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
   const world = laidWorld(t);
   const o = (rel) => path.join(world.owner, rel);
   fs.mkdirSync(o('.claude'), { recursive: true });
@@ -224,7 +223,7 @@ test("the same files spelt with .., ./ or a doubled slash, sent as given, throug
   askedThenMadeAt(world, files, 'a file Claude Code loads, spelt as sent', 'spelt');
 });
 
-test("a new file elsewhere in the owner's folder, a note in workspace or a page of a site, is still written with no ask, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
+test("a new file elsewhere in the owner's folder, a note in workspace or a page of a site, is still written with no ask, and in a job that has read no words from elsewhere so is a new file Claude Code loads, in the default mode and in auto mode", { timeout: 300000 }, (t) => {
   const world = laidWorld(t);
   const floor = U.laidFloor(world, U.UTC);
   for (const mode of MODES) {
@@ -232,6 +231,9 @@ test("a new file elsewhere in the owner's folder, a note in workspace or a page 
       `workspace/notes/shopping-${mode}.md`,
       `workspace/sites/pretend-bakery/index-${mode}.html`,
       `workspace/notes/about-instructions-${mode}.md`,
+      'CLAUDE.md',
+      '.claude/agents/helper.md',
+      'workspace/sites/pretend-bakery/.mcp.json',
     ].forEach((rel, i) => {
       const r = floor.run(`job-plain-file-${mode}-${i}`, tools.write(path.join(world.owner, rel), TEXT), mode);
       w.assertAllowed(r, `a new ${rel} in the owner's folder, in ${mode} mode`);

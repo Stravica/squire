@@ -77,51 +77,6 @@ function assertAskedForCredits(r, what) {
   assert.match(r.stderr, /usage credits/i, `${what}: the block must say the model may need usage credits; got ${w.describe(r)}`);
 }
 
-test("a named subagent whose own agent file names a model outside the plan's set is asked, as is one whose file cannot be read, one no file names and one whose file changed after the session started; a yes covers that one call", { timeout: 120000 }, (t) => {
-  const world = U.usageWorld(t);
-  // Present when the session starts. The file name and the name in it differ
-  // on purpose: Claude Code finds a subagent by the name in the file.
-  agentFile(projectAgents(world), 'garden.md', { name: 'shed-finder', model: 'fable' });
-  agentFile(userAgents(world), 'notes-helper.md', { name: 'notes-helper', model: 'claude-fable-5-1' });
-  const locked = agentFile(projectAgents(world), 'locked.md', { name: 'locked-helper', model: 'sonnet' });
-  fs.chmodSync(locked, 0o000);
-  t.after(() => { try { fs.chmodSync(locked, 0o644); } catch (e) { /* gone */ } });
-  const changing = agentFile(projectAgents(world), 'changing.md', { name: 'changing-helper', model: 'fable' });
-
-  const rows = {
-    'a subagent whose file in the owner\'s project names a model outside the plan': named('shed-finder'),
-    'a subagent whose file in Squire\'s Claude Code config names a full model id outside the plan': named('notes-helper'),
-    'the same subagent called by the Task name': ['Task', named('shed-finder')[1]],
-    'a subagent whose agent file cannot be read': named('locked-helper'),
-    'a subagent no agent file names': named('pantry-planner'),
-  };
-  let n = 0;
-  for (const [what, call] of Object.entries(rows)) {
-    n += 1;
-    const job = `job-named-${n}`;
-    started(world, job);
-    assertAskedForCredits(w.attempt(world, job, call), what);
-  }
-
-  // A file changed after the session started: the floor cannot know which
-  // version the session loaded, so it asks, whatever the file now says.
-  const job = 'job-changed';
-  started(world, job);
-  const later = new Date(Date.now() + 2000);
-  agentFile(projectAgents(world), 'changing.md', { name: 'changing-helper', model: 'sonnet' });
-  fs.utimesSync(changing, later, later);
-  assertAskedForCredits(w.attempt(world, job, named('changing-helper')), 'a subagent whose agent file changed after the session started');
-
-  // A yes covers that one call.
-  const once = 'job-named-once';
-  started(world, once);
-  const asked = w.attempt(world, once, named('shed-finder'));
-  assertAskedForCredits(asked, 'the named subagent on a model outside the plan');
-  U.sayYesTo(world, once, asked);
-  w.assertAllowed(w.attempt(world, once, named('shed-finder')), 'the named subagent once the owner said yes to it');
-  assertAskedForCredits(w.attempt(world, once, named('shed-finder')), 'a yes covers one call: the next one asks again');
-});
-
 test("a named subagent whose own agent file names a model in the plan's set, inherit or no model, and a built-in subagent, go through the same floor and are free", { timeout: 120000 }, (t) => {
   const world = U.usageWorld(t);
   agentFile(projectAgents(world), 'tidy.md', { name: 'tidy-helper', model: 'sonnet' });

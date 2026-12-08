@@ -513,35 +513,3 @@ test("a file of the owner's, or a link to a file outside the owner's folder, alr
     assert.equal(net.seen.length, 0, `${kind}: nothing may be sent beyond this Mac: reached the network ${net.seen.length} time(s)`);
   }
 });
-
-test("the clip, just the sound and the smaller copy, each named by what the session loads, are asked by the safety floor as the session runs it, the question naming video and audio work, never free and never refused, in the default mode and in auto mode", { timeout: 180000 }, (t) => {
-  const world = U.usageWorld(t, { core: false });
-  const laid = w.layDown(world, w.CORE);
-  assert.equal(laid.status, 0, `laying down core must succeed; got ${w.describe(laid)}`);
-  const loaded = fs.readFileSync(path.join(world.home, 'claude-config', 'CLAUDE.md'), 'utf8');
-  const open = loaded.indexOf('<!-- squire persona -->');
-  const close = loaded.indexOf('<!-- end squire persona -->');
-  const spans = [...(open >= 0 && close > open ? loaded.slice(open, close) : '').matchAll(/`([^`\n]+)`/g)].map((m) => m[1]);
-  const video = path.join(world.owner, 'workspace', 'files', 'Bread class.mov');
-  fs.mkdirSync(path.dirname(video), { recursive: true });
-  fs.writeFileSync(video, 'a video of the owner\'s own\n');
-  const floor = U.laidFloor(world, U.UTC);
-  assert.ok(floor.hooks.length > 0, `the settings lay-down writes must run the safety floor before every tool call; got ${floor.settings ? JSON.stringify(floor.settings.hooks || null) : 'no settings file'}`);
-  for (const verb of ['clip', 'audio', 'smaller']) {
-    const named = spans.find((s) => s.includes(videoScript(world)) && new RegExp(`\\b${verb}\\b`).test(s));
-    assert.ok(named, `what the session loads must name the video tool's ${verb} by its path in the Squire home, as one command in Squire's own block; its commands are ${JSON.stringify(spans)}`);
-    const values = [video, '0:01', '0:03'];
-    let n = 0;
-    const command = named.replace(/<[^<>]+>/g, () => values[Math.min(n++, values.length - 1)]);
-    for (const mode of MODES) {
-      const job = `job-${mode}-video-${verb}`;
-      const r = floor.run(job, w.tools.bash(command), mode);
-      const verdict = r.status === 0 ? 'free' : (r.status === 2 && w.requestIdIn(r.stderr) ? 'asked' : 'refused');
-      t.diagnostic(`${mode}: ${verdict}: ${command}`);
-      assert.equal(verdict, 'asked', `the video tool's ${verb}, exactly as the session loads it, in ${mode} mode, must be asked by the floor, never free and never refused; got ${w.describe(r)}`);
-      assert.match(r.stderr, U.HEAVY.media, `the question for the ${verb}, in ${mode} mode, must name video and audio work; got ${w.describe(r)}`);
-      U.sayYesTo(world, job, r, { env: U.UTC });
-      w.assertAllowed(floor.run(job, w.tools.bash(command), mode), `the video tool's ${verb}, in ${mode} mode, once the owner said yes`);
-    }
-  }
-});

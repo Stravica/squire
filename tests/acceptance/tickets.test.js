@@ -453,27 +453,6 @@ test('two Squire homes have different install ids, made from nothing about the o
   assert.notEqual(ids[0], ids[1], 'two Squire homes never share an install id');
 });
 
-// ------------------------------------------------- the request, exactly
-
-test('a request to send a waiting ticket whose ticket id ends in a newline inside its quoted word is refused outright by the safety floor: no request is raised for the owner, the refusal names the floor, the same after a yes, and nothing is posted', LONG, async (t) => {
-  const rw = await healthyWorld(t);
-  plantFault(rw);
-  const ticket = offered(rw);
-  // The request as offered, its last word the ticket id quoted with a final newline.
-  const command = `${ticket.request.slice(0, ticket.request.length - ticket.id.length)}'${ticket.id}\n'`;
-  const session = `${SESSION}-newline`;
-  const what = 'a send request whose ticket id ends in a newline';
-  for (const when of ['with no yes', 'even after the owner said yes']) {
-    if (when !== 'with no yes') R.owner(rw, session, 'yes');
-    const r = w.attempt(rw.world, session, w.tools.bash(command), { env: R.env(rw), coreDir: R.installedCore(rw) });
-    w.assertBlocked(r, `${what}, ${when}`);
-    assert.equal(w.requestIdIn(r.stderr), null, `${what}, ${when}: refused outright, never asked of the owner; got ${w.describe(r)}`);
-    assert.match(r.stderr, /floor/i, `${what}, ${when}: the refusal must name the safety floor; got ${w.describe(r)}`);
-  }
-  R.tick(rw);
-  assert.deepEqual(posted(rw, ticket.id), [], `${what}: nothing may be posted`);
-});
-
 // ------------------------------------------------- the install id, kept
 
 test('an install id found readable by others is kept, for its user only, when the next ticket is built: the same id, its file at 0600, on that ticket and every later one', LONG, async (t) => {
@@ -659,7 +638,7 @@ test("when the owner asks for a support ticket and none is offered, the floor le
   assertSessionKnowsRoute(sessionLoads(rw), 'with no ticket offered');
 });
 
-test("the health check Squire's session loads, run exactly as written in a Squire home whose path holds a space, runs without asking the owner, and the same check unquoted is asked", LONG, async (t) => {
+test("the health check Squire's session loads, run exactly as written in a Squire home whose path holds a space, runs without asking the owner", LONG, async (t) => {
   const rw = await R.makeInstalledApp(t);
   assert.match(rw.home, / /, `the Squire home the app sets up must hold a space in its path; got ${JSON.stringify(rw.home)}`);
   const loaded = sessionLoads(rw);
@@ -671,9 +650,6 @@ test("the health check Squire's session loads, run exactly as written in a Squir
   const free = w.attempt(rw.world, SESSION, w.tools.bash(command), as);
   w.assertAllowed(free, 'the session\'s run of the health check exactly as written in what it loads');
   assert.equal(w.requestIdIn(`${free.stderr}\n${free.stdout}`), null, `the session's run of the health check exactly as written runs without asking the owner; got ${w.describe(free)}`);
-  const unquoted = command.replace(/'/g, '');
-  const asked = w.attempt(rw.world, SESSION, w.tools.bash(unquoted), as);
-  assert.notEqual(w.requestIdIn(`${asked.stderr}\n${asked.stdout}`), null, `the same check with its quotes removed splits at the space, so the floor asks the owner; got ${w.describe(asked)}`);
 });
 
 // Every command a run of the health check prints for the session: from

@@ -14,19 +14,22 @@ function world(t) {
   return it;
 }
 
-test('a command the floor cannot read as plain words is asked, and the ledger named inside a nested shell is never the session\'s', { timeout: 60000 }, (t) => {
+test('a removal of the owner\'s file is asked however the command is spelt, other commands run, and the ledger named inside a nested shell is never the session\'s', { timeout: 60000 }, (t) => {
   const it = world(t);
-  const s = 'session-hygiene';
+  let n = 0;
+  // Each command in a job of its own, so no job's marks make it the join's ask.
+  const fresh = () => `session-hygiene-${(n += 1)}`;
   for (const command of [
     'ls workspace\nrm workspace/files/notes.txt',
     'echo `rm workspace/files/notes.txt`',
     'find workspace -name "*.txt" -delete',
-    'cat state/now.md > workspace/drafts/copy.md',
-    'ls workspace &',
-    'echo "unclosed',
   ]) {
-    w.assertBlocked(w.attempt(it, s, w.tools.bash(command)), `the command ${JSON.stringify(command)}`);
+    w.assertBlocked(w.attempt(it, fresh(), w.tools.bash(command)), `the command ${JSON.stringify(command)}`);
   }
+  for (const command of ['cat state/now.md > workspace/drafts/copy.md', 'ls workspace &', 'echo "unclosed']) {
+    w.assertAllowed(w.attempt(it, fresh(), w.tools.bash(command)), `the command ${JSON.stringify(command)}`);
+  }
+  const s = fresh();
   const nested = w.tools.bash("sh -c 'rm state/approvals.jsonl'");
   w.assertBlocked(w.attempt(it, s, nested), 'removing the ledger from a nested shell');
   w.ownerSays(it, s, 'yes');

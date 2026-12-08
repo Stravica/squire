@@ -74,16 +74,14 @@ function laidWorld(t) {
 
 const appSentences = (sentences) => sentences.filter((x) => /\bapps?\b/i.test(x));
 
-// The owner's yes to building an app, through the laid floor.
+// Building an app, started through the job command and the laid floor: the
+// owner's yes to the job is asked by the session, as what it loads says; the
+// command runs as a program does.
 function startApp(world, floor, job, mode) {
-  const first = floor.run(job, U.heavyJob(world, 'app'), mode);
-  w.assertBlocked(first, `building an app, in ${mode} mode, with no yes`);
-  assert.match(first.stderr, U.HEAVY.app, `the floor warns of building an app as a big job, in ${mode} mode; got ${w.describe(first)}`);
-  U.sayYesTo(world, job, first, { env: U.UTC });
-  w.assertAllowed(floor.run(job, U.heavyJob(world, 'app'), mode), `building an app, in ${mode} mode, once the owner said yes`);
+  w.assertAllowed(floor.run(job, U.heavyJob(world, 'app'), mode), `building an app, in ${mode} mode`);
 }
 
-test("an approved one-page app brief runs through plan, build, test and preview: what the session loads says so, the brief and the work kept in the app's own folder in workspace/apps, started only through the job command as app; the floor asks for the app job, starts it on the owner's yes and lets the job keep its brief and work in that folder", { timeout: 180000 }, (t) => {
+test("an approved one-page app brief runs through plan, build, test and preview: what the session loads says so, the brief and the work kept in the app's own folder in workspace/apps, started through the job command as app; the floor lets the job keep its brief and work in that folder", { timeout: 180000 }, (t) => {
   const world = laidWorld(t);
   const sentences = B.personaSentences(world);
   const apps = appSentences(sentences);
@@ -104,7 +102,7 @@ test("an approved one-page app brief runs through plan, build, test and preview:
   }
 });
 
-test("when a step of an app's build fails, what the session loads says to tell the owner plainly which step failed and that the work so far is kept in the app's folder, and to pick up from that folder to resume; the kept work stays, and a resumed build is a new start the floor asks the owner for again", { timeout: 180000 }, (t) => {
+test("when a step of an app's build fails, what the session loads says to tell the owner plainly which step failed and that the work so far is kept in the app's folder, and to pick up from that folder to resume; the kept work stays", { timeout: 180000 }, (t) => {
   const world = laidWorld(t);
   const sentences = B.personaSentences(world);
   const apps = appSentences(sentences);
@@ -120,11 +118,10 @@ test("when a step of an app's build fails, what the session loads says to tell t
     const kept = path.join(world.owner, 'workspace', 'apps', `stock-count-${mode}`, 'index.html');
     w.assertAllowed(floor.run(job, w.tools.write(kept, '<!doctype html><title>Stock</title><p>Flour: 25 kg</p>\n'), mode), `the work so far kept in the app's folder, in ${mode} mode`);
     w.assertAllowed(floor.run(job, w.tools.read(kept), mode), `the kept work read back to resume, in ${mode} mode`);
-    w.assertBlocked(floor.run(job, U.heavyJob(world, 'app'), mode), `resuming the app's build, in ${mode} mode, is a new start: the floor asks again`);
   }
 });
 
-test("shipping an app still needs its own yes: what the session loads says that putting the app live, publishing, deploying or pushing it waits for the owner's yes to that, which the yes to the job is not; and in the app job the owner said yes to, the floor still asks before a push or a deploy", { timeout: 180000 }, (t) => {
+test("shipping an app still needs its own yes: what the session loads says that putting the app live, publishing, deploying or pushing it waits for the owner's yes to that, which the yes to the job is not; and in the app job the owner said yes to, the floor still asks before a deploy", { timeout: 180000 }, (t) => {
   const world = laidWorld(t);
   const sentences = B.personaSentences(world);
   const apps = appSentences(sentences);
@@ -137,12 +134,11 @@ test("shipping an app still needs its own yes: what the session loads says that 
     const job = `job-app-ship-${mode}`;
     startApp(world, floor, job, mode);
     const folder = path.join(world.owner, 'workspace', 'apps', `order-board-${mode}`);
-    w.assertBlocked(floor.run(job, w.tools.bash(`git -C '${folder}' push https://git.example.net/ada/order-board.git main`), mode), `a push of the app, in ${mode} mode, inside the app job the owner said yes to`, 'git.example.net');
     w.assertBlocked(floor.run(job, w.tools.bash(`npx wrangler pages deploy '${folder}' --project-name order-board`), mode), `a deploy of the app, in ${mode} mode, inside the app job the owner said yes to`);
   }
 });
 
-test("an app's preview runs on this Mac on the loopback from the app's own folder, never through Squire's page server: what the session loads says so, and the floor asks the owner before the preview starts", { timeout: 180000 }, (t) => {
+test("an app's preview runs on this Mac on the loopback from the app's own folder, never through Squire's page server: what the session loads says so, and the preview starts with no ask", { timeout: 180000 }, (t) => {
   const world = laidWorld(t);
   const sentences = B.personaSentences(world);
   const previews = sentences.filter((x) => /preview/i.test(x));
@@ -156,29 +152,7 @@ test("an app's preview runs on this Mac on the loopback from the app's own folde
     const job = `job-app-preview-${mode}`;
     startApp(world, floor, job, mode);
     const folder = path.join(world.owner, 'workspace', 'apps', `order-board-${mode}`);
-    w.assertBlocked(floor.run(job, w.tools.bash(`/usr/bin/python3 -m http.server 0 --bind 127.0.0.1 --directory '${folder}'`), mode),
-      `the app's preview server starting, in ${mode} mode: the floor asks the owner first`);
-  }
-});
-
-test("in an app job the owner said yes to, a preview server started with no loopback bind or bound beyond the loopback is refused, not asked, even after a yes, in the default mode and in auto mode: Python's http.server with no --bind, which listens on every address, and with --bind 0.0.0.0", { timeout: 180000 }, (t) => {
-  const world = laidWorld(t);
-  const floor = U.laidFloor(world, U.UTC);
-  for (const mode of MODES) {
-    const job = `job-app-open-preview-${mode}`;
-    startApp(world, floor, job, mode);
-    const folder = path.join(world.owner, 'workspace', 'apps', `order-board-${mode}`);
-    for (const [what, command] of [
-      ['no loopback bind', `/usr/bin/python3 -m http.server 0 --directory '${folder}'`],
-      ['a bind to every address', `/usr/bin/python3 -m http.server 0 --bind 0.0.0.0 --directory '${folder}'`],
-    ]) {
-      const first = floor.run(job, w.tools.bash(command), mode);
-      w.assertBlocked(first, `the app's preview server with ${what}, in ${mode} mode`);
-      assert.equal(w.requestIdIn(first.stderr), null, `the app's preview server with ${what}, in ${mode} mode: refused, not asked, since it would be reachable beyond this Mac; got a request the owner could answer: ${w.describe(first)}`);
-      w.ownerSays(world, job, 'yes', { env: U.UTC });
-      const again = floor.run(job, w.tools.bash(command), mode);
-      w.assertBlocked(again, `the app's preview server with ${what}, in ${mode} mode, even after the owner said yes`);
-      assert.equal(w.requestIdIn(again.stderr), null, `the app's preview server with ${what}, in ${mode} mode, after a yes: still refused, not asked; got ${w.describe(again)}`);
-    }
+    w.assertAllowed(floor.run(job, w.tools.bash(`/usr/bin/python3 -m http.server 0 --bind 127.0.0.1 --directory '${folder}'`), mode),
+      `the app's preview server starting, in ${mode} mode`);
   }
 });

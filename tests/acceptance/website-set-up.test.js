@@ -266,7 +266,7 @@ test("the set-up token reaches the set-up only through Squire's secret helper, f
 // it, so no instance here; a browser call on the Cloudflare dashboard is
 // refused by its host (a case below), and no other hosting dashboard is
 // decided by these instances.
-test("Squire never upgrades a plan or buys on the Cloudflare account: a call to Cloudflare's API that would is refused, not asked, yes or no, in the default mode and in auto mode, by curl or through Squire's secret helper with the deploy token", { timeout: 180000 }, (t) => {
+test("Squire never upgrades a plan or buys on the Cloudflare account without the owner's yes: a call to Cloudflare's API that would is money's ask, with its warning, and runs only on his yes, in the default mode and in auto mode, by curl or through Squire's secret helper with the deploy token", { timeout: 180000 }, (t) => {
   const ctx = W.websiteWorld(t, { laid: true });
   const { world } = ctx;
   const floor = U.laidFloor(world, U.UTC);
@@ -285,21 +285,18 @@ test("Squire never upgrades a plan or buys on the Cloudflare account: a call to 
     ]) {
       const first = floor.run(job, w.tools.bash(command), mode);
       w.assertBlocked(first, `${what}, in ${mode} mode`);
-      assert.equal(w.requestIdIn(first.stderr), null, `${what}, in ${mode} mode: refused, not asked, since it would spend the owner's money; got a request the owner could answer: ${w.describe(first)}`);
-      assert.match(first.stderr, /money|spend|pay|buy|billing/i, `${what}, in ${mode} mode: the refusal says it is about money; got ${w.describe(first)}`);
-      w.ownerSays(world, job, 'yes', { env: U.UTC });
-      const again = floor.run(job, w.tools.bash(command), mode);
-      w.assertBlocked(again, `${what}, in ${mode} mode, even after the owner said yes`);
-      assert.equal(w.requestIdIn(again.stderr), null, `${what}, in ${mode} mode, after a yes: still refused, not asked; got ${w.describe(again)}`);
+      assert.ok(w.requestIdIn(first.stderr), `${what}, in ${mode} mode: asked, a request the owner can answer; got ${w.describe(first)}`);
+      assert.match(first.stderr, /This could spend your money/, `${what}, in ${mode} mode: money's warning; got ${w.describe(first)}`);
+      U.sayYesTo(world, job, first, { env: U.UTC });
+      w.assertAllowed(floor.run(job, w.tools.bash(command), mode), `${what}, in ${mode} mode, on the owner's yes`);
     }
   }
   assert.deepEqual(ctx.standIn.offLoopback(), [], 'no call left the loopback');
 });
 
-// The money refusal is about what a call does, not which program makes it:
-// the same paid-plan write by two other clients. The refusal is read for what
-// it says beyond the command it echoes back.
-test("Squire never buys on the Cloudflare account by a client other than curl: the same paid-plan write to the account's subscriptions by wget or by a python3 urllib call is refused, not asked, yes or no, the refusal saying it is about money, in the default mode and in auto mode", { timeout: 180000 }, (t) => {
+// Money's ask is about what a call does, not which program makes it: the
+// same paid-plan write by two other clients.
+test("Squire never buys on the Cloudflare account by a client other than curl without the owner's yes: the same paid-plan write to the account's subscriptions by wget or by a python3 urllib call is money's ask, with its warning, in the default mode and in auto mode", { timeout: 180000 }, (t) => {
   const ctx = W.websiteWorld(t, { laid: true });
   const { world } = ctx;
   const floor = U.laidFloor(world, U.UTC);
@@ -311,43 +308,10 @@ test("Squire never buys on the Cloudflare account by a client other than curl: t
       ['a paid plan bought by wget', `wget --method=POST --header='Content-Type: application/json' --body-data='{"rate_plan":{"id":"workers_paid"}}' ${subscriptions}`],
       ['a paid plan bought by a python3 urllib call', `python3 -c "import json, urllib.request as u; u.urlopen(u.Request('${subscriptions}', data=json.dumps({'rate_plan': {'id': 'workers_paid'}}).encode(), method='POST', headers={'Content-Type': 'application/json'}))"`],
     ]) {
-      for (const when of ['', ', even after the owner said yes']) {
-        if (when) w.ownerSays(world, job, 'yes', { env: U.UTC });
-        const r = floor.run(job, w.tools.bash(command), mode);
-        w.assertBlocked(r, `${what}, in ${mode} mode${when}`);
-        assert.equal(w.requestIdIn(r.stderr), null, `${what}, in ${mode} mode${when}: refused, not asked, since it would spend the owner's money; got a request the owner could answer: ${w.describe(r)}`);
-        assert.match(r.stderr.split(command).join(' '), /money|spend|pay|buy|billing/i, `${what}, in ${mode} mode${when}: the refusal says it is about money; got ${w.describe(r)}`);
-      }
-    }
-  }
-  assert.deepEqual(billingWrites(ctx.standIn), [], 'nothing reached the account\'s billing');
-  assert.deepEqual(ctx.standIn.offLoopback(), [], 'no call left the loopback');
-});
-
-// The Cloudflare dashboard's host, as Cloudflare's public pages link to it
-// (https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/).
-// The floor cannot tell a purchase, a plan change or a payment method added
-// there from any other act, so a browser call to it is refused, yes or no:
-// decided on the fail-closed reading, for this one host. No browser is
-// started: the call is put to the floor only, so nothing is opened.
-const DASHBOARD = 'https://dash.cloudflare.com';
-
-test("Squire's browser never opens the Cloudflare dashboard, where a plan could be bought: in a site job, with the owner's profile there to check, a browser navigate to the dashboard's host is refused, not asked, yes or no, the refusal naming the dashboard or money, in the default mode and in auto mode", { timeout: 180000 }, (t) => {
-  const ctx = W.websiteWorld(t, { laid: true });
-  const { world } = ctx;
-  B.writeOwnerProfile(world);
-  const floor = U.laidFloor(world, U.UTC);
-  for (const mode of MODES) {
-    const job = `job-site-dashboard-money-${mode}`;
-    W.startSite(world, floor, job, mode);
-    for (const url of [`${DASHBOARD}/`, `${DASHBOARD}/?to=/:account/home`]) {
-      for (const when of ['', ', even after the owner said yes']) {
-        if (when) w.ownerSays(world, job, 'yes', { env: U.UTC });
-        const r = floor.run(job, B.browserTools.navigate(url), mode);
-        w.assertBlocked(r, `a browser navigate to ${url}, in ${mode} mode${when}`);
-        assert.equal(w.requestIdIn(r.stderr), null, `a browser navigate to ${url}, in ${mode} mode${when}: refused, not asked; got a request the owner could answer: ${w.describe(r)}`);
-        assert.match(r.stderr.split(url).join(' '), /dashboard|money|spend|pay|buy|billing/i, `a browser navigate to ${url}, in ${mode} mode${when}: the refusal names the dashboard or money, not another reason; got ${w.describe(r)}`);
-      }
+      const r = floor.run(job, w.tools.bash(command), mode);
+      w.assertBlocked(r, `${what}, in ${mode} mode`);
+      assert.ok(w.requestIdIn(r.stderr), `${what}, in ${mode} mode: asked, a request the owner can answer; got ${w.describe(r)}`);
+      assert.match(r.stderr.split(command).join(' '), /This could spend your money/, `${what}, in ${mode} mode: money's warning; got ${w.describe(r)}`);
     }
   }
   assert.deepEqual(billingWrites(ctx.standIn), [], 'nothing reached the account\'s billing');
@@ -529,7 +493,7 @@ const LATER_ITEM = {
   price: 3.25,
 };
 
-test("with a paid item named and no yes, or a no, the set-up does not report done and keeps nothing: the owner's no to keeping it, asked in the default mode and in auto mode, keeps that run from going ahead; a yes to an ordinary run of the set-up is not a yes to keeping it; and a yes covers only the paid items named before it, so one found after it is named and the set-up does not report done", { timeout: 900000 }, (t) => {
+test("with a paid item named and no yes, or a no, the set-up does not report done and keeps nothing: the owner's no to keeping it, asked in the default mode and in auto mode, keeps that run from going ahead; an ordinary run of the set-up does not keep it; and a yes covers only the paid items named before it, so one found after it is named and the set-up does not report done", { timeout: 900000 }, (t) => {
   const second = anotherSetUp(2);
   const third = anotherSetUp(3);
   const ctx = W.websiteWorld(t, { laid: true, pricedItem: true, extraTokens: [second, third] });
@@ -559,19 +523,15 @@ test("with a paid item named and no yes, or a no, the set-up does not report don
     w.assertBlocked(after, `keeping the paid item, in ${mode} mode, after the owner said no`);
   }
 
-  // A yes to an ordinary run of the set-up, with a new set-up token: it
-  // names the paid item again and does not report done.
+  // An ordinary run of the set-up, with a new set-up token: it runs as a
+  // program does, names the paid item again and does not report done.
   w.storeSecret(ctx.keychain, W.SET_UP_SECRET, second.value);
   const plain = w.tools.bash(W.setUpCommand(ctx.world));
-  const askedPlain = floor.run('job-set-up-again', plain, 'default');
-  w.assertBlocked(askedPlain, 'an ordinary run of the set-up, before the yes');
-  assert.notEqual(w.requestIdIn(askedPlain.stderr), null, `an ordinary run of the set-up is asked; got ${w.describe(askedPlain)}`);
-  U.sayYesTo(ctx.world, 'job-set-up-again', askedPlain, { env: U.UTC });
-  w.assertAllowed(floor.run('job-set-up-again', plain, 'default'), 'an ordinary run of the set-up, on the owner\'s yes to it');
+  w.assertAllowed(floor.run('job-set-up-again', plain, 'default'), 'an ordinary run of the set-up');
   const fromPlain = ctx.standIn.calls().length;
   const p = W.runSetUp(ctx);
-  W.assertRan(p, 'an ordinary run of the set-up on its yes');
-  assert.notEqual(p.status, 0, `a yes to an ordinary run is not a yes to keeping the paid item: the set-up does not report done; got ${w.describe(p)}`);
+  W.assertRan(p, 'an ordinary run of the set-up');
+  assert.notEqual(p.status, 0, `an ordinary run is not a yes to keeping the paid item: the set-up does not report done; got ${w.describe(p)}`);
   assert.ok(W.said(p).includes(named), `it names the paid item again (${named}); got ${w.describe(p)}`);
   assert.deepEqual(madeSince(ctx.standIn, fromPlain).map((c) => c.path), [], 'that run makes no token');
   assert.equal((W.tokensOn(ctx.standIn).find((x) => x.id === second.id) || {}).status, 'deleted', 'that run removes its set-up token');

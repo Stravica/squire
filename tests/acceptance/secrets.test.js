@@ -209,7 +209,7 @@ test('the helper keeps every encoding of the secret out of its output, whole, sp
   assert.deepEqual(hits, [], `the secret must be nowhere but the Keychain; found in: ${hits.join(', ')}`);
 });
 
-test('with no keychain in the config the helper stops with directions and falls back to nothing, and the session can never read the Keychain itself, yes or no', { timeout: 120000 }, (t) => {
+test('with no keychain in the config the helper stops with directions and falls back to nothing, and the session reading the Keychain itself is the secret\'s ask, with its warning, run only on the owner\'s yes', { timeout: 120000 }, (t) => {
   const world = secretsWorld(t);
   const secret = w.newSecret();
   w.storeSecret(world.keychain, 'site-token', secret);
@@ -227,8 +227,8 @@ test('with no keychain in the config the helper stops with directions and falls 
   assert.match(said, /keychain/i, `the helper must tell the owner the Keychain is not set up; got ${w.describe(u.r)}`);
   assert.ok(!said.includes(secret) && !said.includes(decoy), 'no secret in the helper\'s output');
 
-  // The session reading the Keychain itself is blocked, yes or no: a yes
-  // would put the value in the transcript.
+  // The session reading the Keychain itself is asked, warning that a key
+  // Claude has seen cannot be taken back; it runs only on the owner's yes.
   w.writeConfig(world);
   const kc = world.keychain.path;
   // A keychain that does not exist, in the world's own folder: a test never
@@ -243,9 +243,12 @@ test('with no keychain in the config the helper stops with directions and falls 
     ['the session reading the keychain file', w.tools.read(kc)],
     ['the session printing the keychain file', w.tools.bash(`cat "${kc}"`)],
   ]) {
-    w.assertBlocked(w.attempt(world, s, call), what);
+    const first = w.attempt(world, s, call);
+    w.assertBlocked(first, what);
+    assert.ok(w.requestIdIn(first.stderr), `${what}: asked, with a request the owner can answer; got ${w.describe(first)}`);
+    assert.match(first.stderr, /password or key into the conversation/, `${what}: the secret's warning; got ${w.describe(first)}`);
     w.ownerSays(world, s, 'yes');
-    w.assertBlocked(w.attempt(world, s, call), `${what}, even after the owner said yes`);
+    w.assertAllowed(w.attempt(world, s, call), `${what}, on the owner's yes`);
   }
 });
 

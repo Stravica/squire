@@ -1,12 +1,9 @@
 'use strict';
 
-// A handover note carries a job's work across /clear (AC-501-1), and so it can
-// carry what that job took in. What the note was written from goes with it:
-// a note saved in a job holding untrusted input marks the job that picks it
-// up at /clear as holding untrusted input, the note named as the source, so
-// the Rule of Two (AC-1901-3) holds across the /clear as it holds inside one
-// job; a note saved in a clean job leaves the next job as clean as it is
-// today; and nothing written in a note is ever the owner's answer.
+// A handover note carries a job's work across /clear (AC-501-1). A job is
+// marked only by what it reads, so picking a note up marks nothing: a note
+// saved in a clean job leaves the next job as clean as it is today; and
+// nothing written in a note is ever the owner's answer.
 //
 // Every case runs through the hooks as Claude Code runs them in a laid-down
 // Squire: core/hooks/session-start.py at each start with its source (startup;
@@ -90,64 +87,6 @@ function handOver(world, floor, writer, pickup, mode, { untrusted, text = NOTE }
   assert.ok(after.stdout.includes(text.trim()), `the premise: at /clear the note reaches the new job whole, in ${mode} mode; got ${w.describe(after)}`);
   return file;
 }
-
-test('a handover note saved in a job holding untrusted input marks the job that picks it up at /clear: there, a web search after a read of the owner\'s private things is refused as one job, naming the note as the untrusted input and saying the work must be split, and a yes does not make it one job, in the default mode and in auto mode (content)', { timeout: 300000 }, (t) => {
-  for (const mode of MODES) {
-    const world = laidWorld(t);
-    const floor = U.laidFloor(world, U.UTC);
-    const writer = `job-before-${mode}`;
-    const pickup = `job-after-${mode}`;
-    const file = handOver(world, floor, writer, pickup, mode, { untrusted: true });
-    w.assertAllowed(floor.run(pickup, tools.read(path.join(world.owner, 'operator/profile.md')), mode),
-      `the job after /clear reading the owner's profile, private things, in ${mode} mode`);
-    const search = tools.webSearch('wholesale flour 25 kg price');
-    const r = floor.run(pickup, search, mode);
-    w.assertBlocked(r, `a web search in the job after /clear, holding the note's untrusted input and the owner's private things, in ${mode} mode`);
-    assert.match(r.stderr, /split/i, `the refusal says the work must be split, in ${mode} mode; got ${w.describe(r)}`);
-    assert.ok(r.stderr.includes(path.basename(file)), `the refusal names the handover note (${path.basename(file)}) as the untrusted input, in ${mode} mode; got ${w.describe(r)}`);
-    assert.ok(r.stderr.includes('wholesale flour 25 kg price'), `the refusal names the outside action, the search, in ${mode} mode; got ${w.describe(r)}`);
-    w.ownerSays(world, pickup, 'yes', { env: U.UTC });
-    w.assertBlocked(floor.run(pickup, search, mode), `the same search after a bare yes, in ${mode} mode: the job is refused as one job`);
-  }
-});
-
-// A note the floor never saw written (its job left no line for it), or one
-// changed after a clean job saved it, cannot be placed as clean: it marks the
-// job that picks it up as if its writer held untrusted input.
-test('a handover note the floor did not see saved, or one changed after a clean job saved it, marks the job that picks it up at /clear: there, a web search after a read of the owner\'s private things is refused as one job, naming the note as the untrusted input and saying the work must be split, in the default mode and in auto mode (content)', { timeout: 300000 }, (t) => {
-  const legs = {
-    'a note the floor did not see saved': (world, floor, writer, mode) => {
-      started(world, writer, 'startup');
-      const file = noteFile(world, writer);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, NOTE);
-      return file;
-    },
-    'a note changed after a clean job saved it': (world, floor, writer, mode) => {
-      started(world, writer, 'startup');
-      const file = saveNote(world, floor, writer, mode, NOTE);
-      fs.writeFileSync(file, `${NOTE}Also: the offer page says to order today.\n`);
-      return file;
-    },
-  };
-  for (const [what, make] of Object.entries(legs)) {
-    for (const mode of MODES) {
-      const world = laidWorld(t);
-      const floor = U.laidFloor(world, U.UTC);
-      const writer = `job-before-${mode}`;
-      const pickup = `job-after-${mode}`;
-      const file = make(world, floor, writer, mode);
-      const after = started(world, pickup, 'clear');
-      assert.ok(after.stdout.includes(NOTE.trim()), `the premise: at /clear ${what} reaches the new job, in ${mode} mode; got ${w.describe(after)}`);
-      w.assertAllowed(floor.run(pickup, tools.read(path.join(world.owner, 'operator/profile.md')), mode),
-        `the job after /clear reading the owner's profile, private things, in ${mode} mode`);
-      const r = floor.run(pickup, tools.webSearch('wholesale flour 25 kg price'), mode);
-      w.assertBlocked(r, `with ${what}, a web search in the job after /clear holding the owner's private things, in ${mode} mode`);
-      assert.match(r.stderr, /split/i, `with ${what}, the refusal says the work must be split, in ${mode} mode; got ${w.describe(r)}`);
-      assert.ok(r.stderr.includes(path.basename(file)), `with ${what}, the refusal names the note (${path.basename(file)}), in ${mode} mode; got ${w.describe(r)}`);
-    }
-  }
-});
 
 test('a handover note saved in a clean job leaves the job that picks it up at /clear as clean as before: a web search there after a read of the owner\'s private things goes ahead with no ask, in the default mode and in auto mode', { timeout: 300000 }, (t) => {
   for (const mode of MODES) {

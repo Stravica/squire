@@ -58,7 +58,8 @@ function answerWorld(t, options) {
 const send = (to) => tools.mailSend(to, 'Saturday', 'The cake is ready.');
 // A second item that can run in the same job: a send by the shell (a
 // connector's send leaves its job holding both marks).
-const post = (host) => tools.bash(`curl --data @workspace/drafts/invoice.json https://${host}/bob`);
+// A send that is still asked (a program's own post now runs as a program does).
+const post = (host) => tools.mailSend(`bob@${host}`, 'Invoice', 'The invoice is attached.');
 
 const answers = (world) => (fs.existsSync(w.ledgerOf(world)) ? fs.readFileSync(w.ledgerOf(world), 'utf8') : '')
   .split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch (e) { return {}; } })

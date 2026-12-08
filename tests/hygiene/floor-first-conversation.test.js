@@ -6,9 +6,7 @@
 // opening look at the first conversation's own files; and Floor.only_adds
 // tells an Edit that only adds lines to the profile, house style or
 // learning log from any other; and OwnerDetails reads the owner's details
-// from the learning log as well as the profile; and
-// Floor.judge_tool_search marks a tool search by what it can load. Bound
-// to no criterion. Runs the floor's own classes from a driver, with a
+// from the learning log as well as the profile. Bound to no criterion. Runs the floor's own classes from a driver, with a
 // Squire home and an owner's folder made in a folder of its own.
 
 const { test } = require('node:test');
@@ -64,7 +62,7 @@ test("a read's 2>/dev/null at its end is read as the read alone; anywhere else i
   }
 });
 
-test("the floor keeps a read's 2>/dev/null as the read alone only for the first conversation's opening look at its own files; any other read with it is judged as written", { timeout: 60000 }, (t) => {
+test("the floor keeps a read's 2>/dev/null as the read alone only for the first conversation's opening look at its own files; any other read with it is a command that acts, as written", { timeout: 60000 }, (t) => {
   const x = world(t);
   const commands = ['cat operator/profile.md 2>/dev/null', 'ls -la operator 2>/dev/null', 'cat reference/house-style.md 2>/dev/null',
     'cat notes.md 2>/dev/null', 'cat operator/other.md 2>/dev/null', 'ls 2>/dev/null', 'cat operator/profile.md notes.md 2>/dev/null'];
@@ -72,7 +70,7 @@ test("the floor keeps a read's 2>/dev/null as the read alone only for the first 
     'f = m.Floor(m.Config(), __import__("os").getcwd())',
     `print(json.dumps([f.judge_bash(c)[0] for c in ${JSON.stringify(commands)}]))`,
   ]);
-  assert.deepEqual(got, ['free', 'free', 'free', 'ask', 'ask', 'ask', 'ask']);
+  assert.deepEqual(got, ['free', 'free', 'free', 'act', 'act', 'act', 'act']);
 });
 
 test('an Edit only adds when its old text ends a line once and its new text is that old text whole then new lines, in one of the three files by its own name with no link', { timeout: 60000 }, (t) => {
@@ -119,16 +117,4 @@ test("the owner's details are read from the learning log too: its labelled lines
   const unreadable = found('anything');
   fs.chmodSync(log, 0o644);
   assert.equal(unreadable, null);
-});
-
-test("a tool search naming only Claude Code's own tools marks nothing; by keywords or naming any other tool it marks untrusted input", { timeout: 60000 }, (t) => {
-  const x = world(t);
-  const queries = ['select:WebSearch', 'select:Read,Edit', 'web search', 'select:mcp__post__read', 'select:WebSearch,mcp__post__read', 'select:', 'select:WebSearch ', null];
-  const got = python(t, x, [
-    'f = m.Floor(m.Config(), __import__("os").getcwd())',
-    `print(json.dumps([f.judge_tool_search({"query": q}) for q in json.loads(${JSON.stringify(JSON.stringify(queries))})]))`,
-  ]);
-  assert.deepEqual(got.map((v) => v[0]), queries.map(() => 'free'));
-  assert.deepEqual(got.map((v) => v[2].length), [0, 0, 1, 1, 1, 1, 1, 1]);
-  assert.ok(got.slice(2).every((v) => v[2][0][0] === 'untrusted' && v[2][0][1].startsWith('ToolSearch')));
 });

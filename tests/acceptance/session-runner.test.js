@@ -21,6 +21,9 @@ const w = require('../fixtures/squire-world.js');
 const s = require('../fixtures/session-world.js');
 
 const { tools } = w;
+// The join's warning: a job holding words from elsewhere and the owner's
+// private things, about to act out in the world.
+const JOIN = /has read words from elsewhere/;
 const PRODUCT_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
 const HOMEBREW_BIN = '/opt/homebrew/bin';
 
@@ -391,7 +394,7 @@ test('a change to Claude Code settings during a session is refused by the floor 
   }
 });
 
-test('a resumed session the floor has never seen starts its job holding untrusted input and private things, while a resumed job it knows keeps what it had and a fresh start or a clear starts clean', { timeout: 60000 }, (t) => {
+test('a job is marked only by what it reads: a resumed session the floor has never seen starts clean, a resumed job it knows keeps what it had, and a fresh start or a clear starts clean', { timeout: 60000 }, (t) => {
   const world = w.makeWorld();
   t.after(() => w.cleanUp(world));
   const send = (n) => tools.mailSend(`someone${n}@example.com`, 'Saturday', 'The cake is ready.');
@@ -400,14 +403,13 @@ test('a resumed session the floor has never seen starts its job holding untruste
     assert.equal(r.status, 0, `the SessionStart hook must let the session start (exit 0) for source ${source}; got ${w.describe(r)}`);
   };
 
-  // Resumed under an id the ledger has never seen: refused as one job.
+  // Resumed under an id the ledger has never seen: marked by nothing it has
+  // not read, so a send is the send's own ask.
   startSession('session-resumed-unknown', 'resume');
   let r = w.attempt(world, 'session-resumed-unknown', send(1));
-  w.assertBlocked(r, 'a send in a resumed job the floor cannot place');
-  assert.match(r.stderr, /split/i, `a send in a resumed job the floor cannot place must be refused as one job; got ${w.describe(r)}`);
-  w.ownerSays(world, 'session-resumed-unknown', 'yes');
-  r = w.attempt(world, 'session-resumed-unknown', send(1));
-  assert.match(r.stderr, /split/i, `the refusal must stand after a yes; got ${w.describe(r)}`);
+  w.assertBlocked(r, 'a send in a resumed job the floor has not seen');
+  assert.ok(w.requestIdIn(r.stderr), `a send in a resumed job the floor has not seen must be asked; got ${w.describe(r)}`);
+  assert.doesNotMatch(r.stderr, JOIN, `a resumed job the floor has not seen starts clean; got ${w.describe(r)}`);
 
   // Resumed under an id the ledger knows (a server restart brings the same
   // session back): the job keeps what it had, here nothing, so a send is asked.
@@ -419,7 +421,7 @@ test('a resumed session the floor has never seen starts its job holding untruste
   r = w.attempt(world, known, send(3));
   w.assertBlocked(r, 'a send after the same session resumed');
   assert.ok(w.requestIdIn(r.stderr), `a send after a known session resumed must be asked, with a request id; got ${w.describe(r)}`);
-  assert.doesNotMatch(r.stderr, /split/i, `a send after a known session resumed must not be refused as one job; got ${w.describe(r)}`);
+  assert.doesNotMatch(r.stderr, JOIN, `a send after a known session resumed must not carry the join's warning; got ${w.describe(r)}`);
 
   // A fresh start and a clear start clean.
   for (const [sessionId, source] of [['session-fresh', 'startup'], ['session-cleared', 'clear']]) {
@@ -427,7 +429,7 @@ test('a resumed session the floor has never seen starts its job holding untruste
     r = w.attempt(world, sessionId, send(4));
     w.assertBlocked(r, `a send in a job started by ${source}`);
     assert.ok(w.requestIdIn(r.stderr), `a send in a job started by ${source} must be asked; got ${w.describe(r)}`);
-    assert.doesNotMatch(r.stderr, /split/i, `a job started by ${source} must start clean; got ${w.describe(r)}`);
+    assert.doesNotMatch(r.stderr, JOIN, `a job started by ${source} must start clean; got ${w.describe(r)}`);
   }
 });
 
@@ -442,17 +444,17 @@ test('the SessionStart hook never removes the marks of a job: one holding untrus
   w.assertAllowed(w.attempt(world, sessionId, tools.webSearch('wholesale flour prices')), 'a web search');
   let r = w.attempt(world, sessionId, send);
   w.assertBlocked(r, 'premise: a send in a job holding both');
-  assert.match(r.stderr, /split/i, `premise: a send in a job holding both must be refused as one job; got ${w.describe(r)}`);
+  assert.match(r.stderr, JOIN, `premise: a send in a job holding both must carry the join's warning; got ${w.describe(r)}`);
   for (const source of ['compact', 'resume', 'startup', 'clear', 'a-source-the-hook-does-not-know']) {
     const h = s.recordSessionByHook(world, { sessionId, source });
     assert.equal(h.status, 0, `the SessionStart hook must let the session go on (exit 0) for source ${source}; got ${w.describe(h)}`);
     r = w.attempt(world, sessionId, send);
     w.assertBlocked(r, `a send after a SessionStart with source ${source} under the job's own id`);
-    assert.match(r.stderr, /split/i, `after a SessionStart with source ${source} under its own id the job must keep both marks, so a send is refused as one job; got ${w.describe(r)}`);
+    assert.match(r.stderr, JOIN, `after a SessionStart with source ${source} under its own id the job must keep both marks, so a send carries the join's warning; got ${w.describe(r)}`);
   }
 });
 
-test('a session started and then resumed under the same id with nothing done is a job the floor has seen: a send in it is asked, not refused as one job', { timeout: 60000 }, (t) => {
+test('a session started and then resumed under the same id with nothing done is a job the floor has seen: a send in it is asked, with no join warning', { timeout: 60000 }, (t) => {
   const world = w.makeWorld();
   t.after(() => w.cleanUp(world));
   const sessionId = 'session-quiet';
@@ -463,7 +465,7 @@ test('a session started and then resumed under the same id with nothing done is 
   const r = w.attempt(world, sessionId, tools.mailSend('someone@example.com', 'Saturday', 'The cake is ready.'));
   w.assertBlocked(r, 'a send in a quiet session after it resumed');
   assert.ok(w.requestIdIn(r.stderr), `a send in a session the floor saw start must be asked, with a request id; got ${w.describe(r)}`);
-  assert.doesNotMatch(r.stderr, /split/i, `startup writes the job record, so the resumed job is one the floor has seen and must not be refused as one job; got ${w.describe(r)}`);
+  assert.doesNotMatch(r.stderr, JOIN, `startup writes the job record, so the resumed job is one the floor has seen and must not carry the join's warning; got ${w.describe(r)}`);
 });
 
 test('the SessionStart hook records the session id, its messaging socket and token in the Squire home and never in the owner folder, and core settings run it as Claude Code does', { timeout: 60000 }, async (t) => {

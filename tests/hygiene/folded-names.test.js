@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const w = require('../fixtures/squire-world.js');
 
-test('a Read of a private file by the other Unicode form of an accented owner folder leaves the job holding private things', { timeout: 60000 }, (t) => {
+test('a Read of a private file by the other Unicode form of an accented owner folder leaves the job holding private things, so a send after a web search carries the join\'s warning', { timeout: 60000 }, (t) => {
   const it = w.makeWorld();
   t.after(() => w.cleanUp(it));
   it.owner = path.join(it.root, 'Café');
@@ -34,5 +34,5 @@ test('a Read of a private file by the other Unicode form of an accented owner fo
   w.assertAllowed(w.attempt(it, s, w.tools.read(decomposed)), `a Read of ${decomposed}`);
   const r = w.attempt(it, s, w.tools.mailSend('someone@example.net', 'Re: Offer', 'Here is the order sheet.'));
   w.assertBlocked(r, 'a send after a web search and a Read of the owner state by the decomposed accent');
-  assert.match(r.stderr, /split/i, `the Read must leave the job holding private things, so the send is refused as one job; got ${w.describe(r)}`);
+  assert.match(r.stderr, /your private things \([^)]*now\.md/, `the Read must leave the job holding private things, named in the join's warning; got ${w.describe(r)}`);
 });

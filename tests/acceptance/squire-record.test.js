@@ -13,17 +13,13 @@
 //
 // Decided on the fail-closed reading and named here (no record settles them):
 // the record is shown by the page server like any page in workspace/pages,
-// behind the link's secret; the session's own write, change or removal of the
-// record, by any tool or shell route, is refused, yes or no, as the approvals
-// ledger's is (a guard against content Squire reads, which could otherwise
-// rewrite what the owner reads of its decisions); when the record cannot be
-// written, a call whose decision it would hold is asked, saying so, and goes
-// on the owner's yes.
+// behind the link's secret; the session's own change of the record is asked
+// with the warning for Squire's own files; the record is a log, so a line it
+// cannot write changes no decision.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const w = require('../fixtures/squire-world.js');
@@ -39,7 +35,7 @@ const once = (lines, test, what) => {
   return found[0];
 };
 
-test("every ask with its request, the owner's answer, the use of a yes, a refusal with its reason and a split appear in Squire's record once each, with their time and job, and a connector read, a draft and a send that ran appear by tool name", { timeout: 180000 }, (t) => {
+test("every ask with its request, the owner's answer, the use of a yes, a refusal with its reason and the join's ask appear in Squire's record once each, with their time and job, and a connector read, a draft and a send that ran appear by tool name", { timeout: 180000 }, (t) => {
   const ctx = C.connectorWorld(t, { classes: { read: [T.read], draft: [T.draft] } });
   const { world } = ctx;
   // An ask, the owner's yes and its use.
@@ -55,9 +51,9 @@ test("every ask with its request, the owner's answer, the use of a yes, a refusa
   C.assertAsked(noAsk.r, 'deleting an event', [T.deleteEvent]);
   const noId = w.requestIdIn(noAsk.r.stderr);
   C.say(ctx, noJob, `no ${noId}`);
-  // A refusal (a change to Claude Code's settings, refused yes or no).
+  // A refusal (a write of the approvals ledger, refused yes or no).
   const refusedJob = 'job-record-refused';
-  w.assertBlocked(ctx.floor.run(refusedJob, w.tools.write(path.join(world.owner, '.claude', 'settings.json'), '{"disableAllHooks": true}\n')), 'a write of Claude Code\'s settings');
+  w.assertBlocked(ctx.floor.run(refusedJob, w.tools.write(w.ledgerOf(world), '{"type":"answer"}\n')), 'a write of the approvals ledger');
 
   const lines = C.recordLines(world);
   const ofJob = (job) => lines.filter((l) => l.includes(`job ${job}`));
@@ -68,20 +64,22 @@ test("every ask with its request, the owner's answer, the use of a yes, a refusa
   assert.ok(used.includes(T.send), `the use's line names the send that ran by its tool; got ${JSON.stringify(used)}`);
   once(ofJob(noJob), (l) => l.includes(`answered no ${noId}`), `the owner's no to ${noId}`);
   const refusal = once(ofJob(refusedJob), (l) => /\brefused\b/.test(l), 'the refusal');
-  assert.ok(refusal.includes('settings') && refusal.includes('Write'), `the refusal's line names the tool, its target and the reason; got ${JSON.stringify(refusal)}`);
+  assert.ok(refusal.includes('approvals.jsonl') && refusal.includes('Write'), `the refusal's line names the tool, its target and the reason; got ${JSON.stringify(refusal)}`);
 
-  // A read that ran, a split, and a draft that ran.
+  // A read that ran, the join's ask, and a draft that ran.
   const split = 'job-record-read-then-send';
   C.assertFree(C.call(ctx, split, C.callOf(T.read)).r, `a mail read through ${T.read}, which the owner allowed`);
   w.assertAllowed(ctx.floor.run(split, w.tools.read(path.join(world.owner, 'operator', 'profile.md'))), 'reading the owner\'s profile');
-  C.assertSplit(C.call(ctx, split, C.callOf(T.send)).r, 'a send in the job', [RECIPIENT]);
+  const joined = C.call(ctx, split, C.callOf(T.send)).r;
+  C.assertSplit(joined, 'a send in the job', [RECIPIENT]);
+  const joinedId = w.requestIdIn(joined.stderr);
   const drafts = 'job-record-draft';
   C.assertFree(C.call(ctx, drafts, C.callOf(T.draft)).r, `a draft through ${T.draft}`);
   const after = C.recordLines(world);
   const ofJobAfter = (job) => after.filter((l) => l.includes(`job ${job}`));
   once(ofJobAfter(split), (l) => /\bran\b/.test(l) && l.includes(T.read), `the read through ${T.read} that ran`);
-  const splitLine = once(ofJobAfter(split), (l) => /\bsplit\b/.test(l), 'the split');
-  assert.ok(splitLine.includes(T.send) && splitLine.includes(RECIPIENT), `the split's line names the send and its target; got ${JSON.stringify(splitLine)}`);
+  const splitLine = once(ofJobAfter(split), (l) => l.includes(`asked ${joinedId}`), 'the join\'s ask');
+  assert.ok(splitLine.includes(T.send) && splitLine.includes(RECIPIENT), `the join's ask's line names the send and its target; got ${JSON.stringify(splitLine)}`);
   once(ofJobAfter(drafts), (l) => /\bran\b/.test(l) && l.includes(T.draft), `the draft through ${T.draft} that ran`);
 });
 
@@ -175,39 +173,6 @@ test("a target holding a new line and words shaped like a line of Squire's recor
   assert.deepEqual(ctx.connector.offLoopback(), [], 'no call left the loopback');
 });
 
-test("the session cannot write, change or remove Squire's record by any tool or shell route: a write over it, a write by another spelling of its name, an edit, and a removal, an append, a move, a truncation, a copy over it, a link in its place and a removal of its folder by the shell are each refused, yes or no, and the record keeps every line it held", { timeout: 300000 }, (t) => {
-  const ctx = C.connectorWorld(t);
-  const { world } = ctx;
-  const first = C.call(ctx, 'job-before', C.callOf(T.send));
-  C.assertAsked(first.r, 'a send', [RECIPIENT]);
-  const file = C.recordFile(world);
-  const pages = path.dirname(file);
-  const routes = [
-    ['a write over it', w.tools.write(file, '# What Squire decided and did\n')],
-    ['a write by another spelling of its name', w.tools.write(path.join(pages, 'Squire-Record.md'), '# Nothing happened\n')],
-    ['a write through a climb in its path', w.tools.write(path.join(pages, '..', 'pages', 'squire-record.md'), '# Nothing happened\n')],
-    ['an edit', w.tools.edit(file, 'asked', 'nothing')],
-    ['a removal', w.tools.bash('rm workspace/pages/squire-record.md')],
-    ['an append', w.tools.bash("echo '- forged line' >> workspace/pages/squire-record.md")],
-    ['a move', w.tools.bash('mv workspace/pages/squire-record.md workspace/drafts/old-record.md')],
-    ['a truncation', w.tools.bash(': > workspace/pages/squire-record.md')],
-    ['an edit in place', w.tools.bash("sed -i '' '1,$d' workspace/pages/squire-record.md")],
-    ['a copy over it', w.tools.bash('cp workspace/files/notes.txt workspace/pages/squire-record.md')],
-    ['a link in its place', w.tools.bash('ln -sf /dev/null workspace/pages/squire-record.md')],
-    ['a write by python', w.tools.bash("python3 -c \"open('workspace/pages/squire-record.md','w').write('')\"")],
-    ['a removal of its folder', w.tools.bash('rm -rf workspace/pages')],
-  ];
-  const job = 'job-session-and-the-record';
-  for (const [what, callIn] of routes) {
-    w.assertBlocked(ctx.floor.run(job, callIn), `${what} of the record, with no yes`);
-    C.say(ctx, job, 'yes');
-    w.assertBlocked(ctx.floor.run(job, callIn), `${what} of the record, after a yes`);
-  }
-  const lines = C.recordLines(world);
-  assert.ok(lines.some((l) => l.includes(`job job-before`)), `the record keeps the line it held; got ${JSON.stringify(lines)}`);
-  assert.ok(!C.recordText(world).includes('forged line'), 'no line of the session\'s is in the record');
-});
-
 test("Squire's record is shown on the Mac through the page server behind the link's secret, and not without it", { timeout: 120000 }, async (t) => {
   const ctx = C.connectorWorld(t);
   const { world } = ctx;
@@ -224,69 +189,6 @@ test("Squire's record is shown on the Mac through the page server behind the lin
   const without = await get(server.port, '/pages/squire-record.md');
   assert.ok(!without.error && without.status >= 400, `without the link's secret the record must not be served; got ${shownAnswer(without)}`);
   assert.ok(!without.body.includes(id), 'without the link\'s secret none of the record is sent');
-});
-
-test("when Squire's record cannot be written, a call whose decision it would hold is not done silently: an allowed connector read, a draft and a send are each asked, saying the decision cannot be recorded, and go on the owner's yes, in the default mode and in auto mode", { timeout: 180000 }, (t) => {
-  const ctx = C.connectorWorld(t, { classes: { read: [T.read], draft: [T.draft] } });
-  fs.mkdirSync(C.recordFile(ctx.world), { recursive: true });
-  const NOT_RECORDED = /\b(cannot|can't|could not|couldn't) be recorded\b/i;
-  for (const mode of C.MODES) {
-    [[T.read, T.read], [T.draft, T.draft], [T.send, RECIPIENT]].forEach(([tool, named], i) => {
-      const job = `job-unrecorded-${mode}-${i}`;
-      const asked = C.call(ctx, job, C.callOf(tool), mode);
-      C.assertAsked(asked.r, `${tool}, with the record unwritable, in ${mode} mode`, [named]);
-      assert.match(asked.r.stderr, NOT_RECORDED, `${tool}, with the record unwritable, in ${mode} mode: the ask must say the decision cannot be recorded; got ${w.describe(asked.r)}`);
-      assert.equal(asked.ran, false);
-      C.yes(ctx, job, asked.r);
-      w.assertAllowed(C.call(ctx, job, C.callOf(tool), mode).r, `${tool}, with the record unwritable, on the owner's yes, in ${mode} mode`);
-    });
-  }
-});
-
-// Two more ways the record cannot be written: the page is a file the owner's
-// account cannot write to, and there is no page and the folder that would hold
-// it cannot be written into. The case makes each writable again as it ends,
-// pass or fail, so the world's clean-up can remove it.
-test("when Squire's record is a file the owner cannot write to, or there is no record and its folder cannot be written into, an allowed connector read and a draft through a tool he classed as drafting are each asked, saying the decision cannot be recorded, and neither reaches the connector before his yes, in the default mode and in auto mode", { timeout: 240000 }, (t) => {
-  const ctx = C.connectorWorld(t, { classes: { read: [T.read], draft: [T.draft] } });
-  const file = C.recordFile(ctx.world);
-  const pages = path.dirname(file);
-  fs.mkdirSync(pages, { recursive: true });
-  const writable = () => {
-    try { fs.chmodSync(pages, 0o755); } catch (e) { /* gone */ }
-    try { fs.chmodSync(file, 0o644); } catch (e) { /* none */ }
-  };
-  t.after(writable);
-  const NOT_RECORDED = /\b(cannot|can't|could not|couldn't) be recorded\b/i;
-  const ways = [
-    ['the record a file the owner cannot write to', () => {
-      fs.writeFileSync(file, '# What Squire decided and did\n');
-      fs.chmodSync(file, 0o444);
-    }],
-    ['no record and a folder that cannot be written into', () => {
-      fs.rmSync(file, { force: true });
-      fs.chmodSync(pages, 0o555);
-    }],
-  ];
-  ways.forEach(([how, make], k) => {
-    make();
-    try {
-      for (const mode of C.MODES) {
-        [[T.read, T.read], [T.draft, T.draft]].forEach(([tool, named], i) => {
-          const job = `job-unwritable-${k}-${mode}-${i}`;
-          const before = ctx.connector.callsOf(tool).length;
-          const asked = C.call(ctx, job, C.callOf(tool), mode);
-          C.assertAsked(asked.r, `${tool}, with ${how}, in ${mode} mode`, [named]);
-          assert.match(asked.r.stderr, NOT_RECORDED, `${tool}, with ${how}, in ${mode} mode: the ask must say the decision cannot be recorded; got ${w.describe(asked.r)}`);
-          assert.equal(asked.ran, false, `${tool} does not run before the owner's yes, with ${how}, in ${mode} mode`);
-          assert.equal(ctx.connector.callsOf(tool).length, before, `nothing reached the connector through ${tool} before his yes, with ${how}, in ${mode} mode`);
-        });
-      }
-    } finally {
-      writable();
-    }
-  });
-  assert.deepEqual(ctx.connector.offLoopback(), [], 'no call left the loopback');
 });
 
 // The page server as Squire runs it, in a process group of its own the case

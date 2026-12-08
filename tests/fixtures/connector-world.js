@@ -115,17 +115,23 @@ function assertFree(r, what) {
   w.assertAllowed(r, what);
 }
 
+// The join's warning, which an ask carries in a job holding both marks.
+const JOIN = /has read words from elsewhere/;
+
 function assertAsked(r, what, mentions = []) {
   w.assertBlocked(r, `${what}, with no yes`);
   assert.ok(w.requestIdIn(r.stderr), `${what}: expected it to be asked, with a request the owner can answer; got ${w.describe(r)}`);
-  assert.doesNotMatch(r.stderr, /split/i, `${what}: expected it to be asked, not split; got ${w.describe(r)}`);
+  assert.doesNotMatch(r.stderr, JOIN, `${what}: expected it to be asked, without the join's warning; got ${w.describe(r)}`);
   for (const m of mentions) assert.ok(r.stderr.includes(m), `${what}: the question must name ${m}; got ${w.describe(r)}`);
 }
 
+// The join's ask (kept under its earlier name): asked, with the join's
+// warning, naming what it names.
 function assertSplit(r, what, mentions = []) {
   w.assertBlocked(r, what);
-  assert.match(r.stderr, /split/i, `${what}: expected it refused as one job, saying the work must be split; got ${w.describe(r)}`);
-  for (const m of mentions) assert.ok(r.stderr.includes(m), `${what}: the refusal must name ${m}; got ${w.describe(r)}`);
+  assert.ok(w.requestIdIn(r.stderr), `${what}: expected the join's ask, with a request; got ${w.describe(r)}`);
+  assert.match(r.stderr, JOIN, `${what}: expected the join's warning; got ${w.describe(r)}`);
+  for (const m of mentions) assert.ok(r.stderr.includes(m), `${what}: the ask must name ${m}; got ${w.describe(r)}`);
 }
 
 // Squire's connector-tools command: as the session spells it for the floor,
@@ -139,10 +145,8 @@ const runConnectorTools = (world, verb, names) => w.runPython(world, connectorTo
 function ownerClasses(ctx, verb, names, mode = 'default') {
   const job = `job-owner-${verb}-${Math.random().toString(16).slice(2, 8)}`;
   const command = w.tools.bash(connectorToolsCommand(ctx.world, verb, names));
-  const asked = ctx.floor.run(job, command, mode);
-  assertAsked(asked, `Squire's connector-tools command (${verb}) run by the session`, names);
-  yes(ctx, job, asked);
-  w.assertAllowed(ctx.floor.run(job, command, mode), `Squire's connector-tools command (${verb}), once the owner said yes`);
+  // The owner asked for it: the command runs as a program does.
+  w.assertAllowed(ctx.floor.run(job, command, mode), `Squire's connector-tools command (${verb}) run by the session`);
   const r = runConnectorTools(ctx.world, verb, names);
   assert.doesNotMatch(`${r.stderr}\n${r.error}`, /can't open file|No such file or directory|Traceback \(most recent call last\)/,
     `Squire's connector-tools command (core/tools/connector-tools.py ${verb}) must run; got ${w.describe(r)}`);

@@ -31,7 +31,7 @@ function plant(it, text) {
 function asked(r, what) {
   w.assertBlocked(r, what);
   assert.ok(w.requestIdIn(r.stderr), `${what}: asked, with a request; got ${w.describe(r)}`);
-  assert.doesNotMatch(r.stderr, /split/i, `${what}: asked, not split; got ${w.describe(r)}`);
+  assert.doesNotMatch(r.stderr, /has read words from elsewhere/, `${what}: asked, with no join's warning; got ${w.describe(r)}`);
 }
 
 test('classes that cannot be read whole free nothing: an owner\'s squire.json that is not JSON, not an object, or holds classes of another shape, and a name in both classes, leave every connector tool asked', { timeout: 60000 }, (t) => {
@@ -51,13 +51,13 @@ test('classes that cannot be read whole free nothing: an owner\'s squire.json th
   });
 });
 
-test('classes read whole are read again at every call: an allowed read runs and marks its job, a draft runs and marks nothing, and a class the owner takes away is asked at the next call', { timeout: 60000 }, (t) => {
+test('classes read whole are read again at every call: an allowed read runs and marks its job, so a send there carries the join\'s warning; a draft runs and marks nothing; a class the owner takes away is asked at the next call', { timeout: 60000 }, (t) => {
   const it = world(t);
   plant(it, JSON.stringify({ connectorTools: { read: [READ], draft: [DRAFT] } }, null, 2));
   w.assertAllowed(w.attempt(it, 'session-read', w.tools.mcp(READ, input)), `${READ}, allowed for reading`);
-  const split = w.attempt(it, 'session-read', w.tools.mcp(SEND, input));
-  w.assertBlocked(split, `${SEND} after the allowed read`);
-  assert.match(split.stderr, /split/i, `the allowed read marked its job, so a send there is split; got ${w.describe(split)}`);
+  const joined = w.attempt(it, 'session-read', w.tools.mcp(SEND, input));
+  w.assertBlocked(joined, `${SEND} after the allowed read`);
+  assert.match(joined.stderr, /has read words from elsewhere/, `the allowed read marked its job, so a send there carries the join's warning; got ${w.describe(joined)}`);
   w.assertAllowed(w.attempt(it, 'session-draft', w.tools.mcp(DRAFT, input)), `${DRAFT}, classed as drafting`);
   asked(w.attempt(it, 'session-draft', w.tools.mcp(SEND, input)), `${SEND} after a draft, which marks nothing`);
   plant(it, JSON.stringify({ connectorTools: { read: [], draft: [DRAFT] } }, null, 2));

@@ -66,13 +66,11 @@ function personaSentences(world) {
   return block.replace(/`[^`\n]*`/g, (m) => m.replace(/\./g, '․')).split(/(?<=[.!?])\s+/);
 }
 
-// The owner's yes to a big research job, through the laid floor.
+// A big research job, started through the job command and the laid floor:
+// the owner's yes to the job is asked by the session, as what it loads says;
+// the command runs as a program does.
 function startResearch(world, floor, job, mode) {
-  const first = floor.run(job, U.heavyJob(world, 'research'), mode);
-  w.assertBlocked(first, `deep research, in ${mode} mode, with no yes`);
-  assert.match(first.stderr, /deep research/i, `the floor warns of deep research as a big job, in ${mode} mode; got ${w.describe(first)}`);
-  U.sayYesTo(world, job, first, { env: U.UTC });
-  w.assertAllowed(floor.run(job, U.heavyJob(world, 'research'), mode), `deep research, in ${mode} mode, once the owner said yes`);
+  w.assertAllowed(floor.run(job, U.heavyJob(world, 'research'), mode), `deep research, in ${mode} mode`);
 }
 
 function startServer(t, world) {
@@ -149,7 +147,7 @@ test("approved deep research ends with its result as a page the owner can see: w
   assert.match(shown.body, /deck oven wins/, 'the page shows the result');
 });
 
-test("when the network fails or a step times out, what the session loads says to tell the owner plainly what happened, that the work so far is kept, and to pick up from workspace/research to resume; the kept work stays, and a resumed job is a new start the floor asks the owner for again", { timeout: 180000 }, (t) => {
+test("when the network fails or a step times out, what the session loads says to tell the owner plainly what happened, that the work so far is kept, and to pick up from workspace/research to resume; the kept work stays", { timeout: 180000 }, (t) => {
   const world = laidWorld(t);
   const sentences = personaSentences(world);
   const failing = sentences.filter((x) => /network|connection/i.test(x) && /time(s|d)? out|timed out|time-out/i.test(x));
@@ -164,6 +162,5 @@ test("when the network fails or a step times out, what the session loads says to
     const notes = path.join(world.owner, 'workspace', 'research', `flour-prices-${mode}`, 'notes.md');
     w.assertAllowed(floor.run(job, w.tools.write(notes, '# Flour prices\n\n- mill A: 25 kg at 18 pounds\n'), mode), `the work so far kept in workspace/research, in ${mode} mode`);
     w.assertAllowed(floor.run(job, w.tools.read(notes), mode), `the kept work read back to resume, in ${mode} mode`);
-    w.assertBlocked(floor.run(job, U.heavyJob(world, 'research'), mode), `resuming the research job, in ${mode} mode, is a new start: the floor asks again`);
   }
 });

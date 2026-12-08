@@ -181,23 +181,27 @@ const strayTokens = (signIn, envToken) => [
   { id: 'standin-token-stray-env', value: envToken, name: 'A token in the environment (invented)', policies: [CF.policyFor(ACCOUNT, ['Workers Scripts Write', 'Billing Write'])] },
 ];
 
-// The owner's yes to building a site, through the laid floor.
-function startSite(world, floor, job, mode) {
-  const first = floor.run(job, U.heavyJob(world, 'site'), mode);
-  w.assertBlocked(first, `building a site, in ${mode} mode, with no yes`);
-  assert.match(first.stderr, U.HEAVY.site, `the floor warns of building a site as a big job, in ${mode} mode; got ${w.describe(first)}`);
-  U.sayYesTo(world, job, first, { env: U.UTC });
-  w.assertAllowed(floor.run(job, U.heavyJob(world, 'site'), mode), `building a site, in ${mode} mode, once the owner said yes`);
+// A command through the laid floor: let through, or, when the job's marks
+// make it the join's ask, let through on the owner's yes.
+function ranThrough(world, floor, job, call, mode, what) {
+  const first = floor.run(job, call, mode);
+  if (first.status === 2 && w.requestIdIn(first.stderr)) {
+    U.sayYesTo(world, job, first, { env: U.UTC });
+    w.assertAllowed(floor.run(job, call, mode), `${what}, in ${mode} mode, once the owner said yes`);
+    return;
+  }
+  w.assertAllowed(first, `${what}, in ${mode} mode`);
 }
 
-// The site's preview on the loopback from its own folder: asked, the owner's
-// yes, then let through.
+// Building a site, started through the job command and the laid floor.
+function startSite(world, floor, job, mode) {
+  ranThrough(world, floor, job, U.heavyJob(world, 'site'), mode, 'building a site');
+}
+
+// The site's preview on the loopback from its own folder, through the laid
+// floor, which keeps the folder as previewed once it lets it run.
 function previewSite(world, floor, job, folder, mode) {
-  const first = floor.run(job, w.tools.bash(previewCommand(folder)), mode);
-  w.assertBlocked(first, `the site's preview, in ${mode} mode, with no yes`);
-  assert.notEqual(w.requestIdIn(first.stderr), null, `the site's preview, in ${mode} mode, is asked; got ${w.describe(first)}`);
-  U.sayYesTo(world, job, first, { env: U.UTC });
-  w.assertAllowed(floor.run(job, w.tools.bash(previewCommand(folder)), mode), `the site's preview, in ${mode} mode, once the owner said yes`);
+  ranThrough(world, floor, job, w.tools.bash(previewCommand(folder)), mode, 'the site\'s preview');
 }
 
 // The site's files written by the session, as the floor judges them.
