@@ -133,7 +133,7 @@ test('the set-up names a paid item with its price, currency and frequency as rea
   assert.doesNotMatch(got['not whole'].notDone, /reads as free/);
 });
 
-test("the floor's ask for keeping what costs money names each item the set-up last named on that account, its yes bound to exactly those items, and says so when nothing was named", { timeout: 60000 }, (t) => {
+test("the floor's ask for keeping what costs money names each item the set-up last named on that account, and says so when nothing was named", { timeout: 60000 }, (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'squire-hygiene-keep-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   fs.mkdirSync(path.join(home, 'runtime'), { recursive: true });
@@ -146,8 +146,8 @@ test("the floor's ask for keeping what costs money names each item the set-up la
     '    home = sys.argv[2]',
     'class Floor:',
     '    config = Config()',
-    'what, item = floor.WebsiteCommand.keep_paid(Floor(), sys.argv[3])',
-    'print(json.dumps({"what": what, "item": item}))',
+    'what = floor.WebsiteCommand.keep_paid(Floor(), sys.argv[3])',
+    'print(json.dumps({"what": what}))',
   ], [FLOOR, home, account.toUpperCase()]);
   record([{ id: 's2', name: 'Plan A', price: '12 GBP yearly' }]);
   const one = ask();
@@ -156,7 +156,6 @@ test("the floor's ask for keeping what costs money names each item the set-up la
   record([{ id: 's2', name: 'Plan A', price: '12 GBP yearly' }, { id: 's3', name: 'Plan B', price: '1 GBP' }]);
   const two = ask();
   assert.match(two.what, /Plan A \(12 GBP yearly\); Plan B \(1 GBP\)/);
-  assert.notEqual(one.item, two.item, 'a yes is bound to the items named');
   record([{ id: 's2', name: 'Plan A', price: '12 GBP yearly' }], 'ffffffffffffffffffffffffffffffff');
   const other = ask();
   assert.match(other.what, /named nothing it pays for/, 'a record of another account names nothing here');

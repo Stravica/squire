@@ -293,6 +293,9 @@ test("what goes live is what the owner previewed and said yes to: a page of the 
     w.assertBlocked(asked, `the site's deploy once previewed again, in ${mode} mode`);
     assert.notEqual(w.requestIdIn(asked.stderr), null, `the site's deploy once previewed again is asked, in ${mode} mode; got ${w.describe(asked)}`);
     U.sayYesTo(world, job, asked, { env: U.UTC });
+    // The owner's Allow covers the one call Claude Code showed, which goes
+    // ahead then; the world does not run the deploy itself.
+    w.assertAllowed(floor.run(job, w.tools.bash(deploy), mode), `the site's deploy on the owner's Allow, in ${mode} mode`);
     rewriteInPlace(index, page('Tuesday'));
     assertNoted(world, floor, job, deploy, mode, 'the site\'s deploy the owner said yes to, after its page changed since', NOT_SEEN,
       'the yes was to the site as it was previewed: the deploy is asked again, noting the change');

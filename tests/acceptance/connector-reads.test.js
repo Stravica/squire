@@ -64,9 +64,9 @@ test("a connector read the owner has not allowed is asked first, naming the tool
   const ctx = C.connectorWorld(t, { classes: { read: [T.read], draft: [] } });
   for (const mode of C.MODES) {
     const job = `job-not-allowed-${mode}`;
-    for (const tool of [T.list, T.readInvite]) {
-      C.assertAsked(C.call(ctx, job, C.callOf(tool), mode).r, `a read through ${tool}, which the owner has not allowed, in ${mode} mode`, [tool]);
-      C.assertAsked(C.call(ctx, job, C.callOf(tool), mode).r, `the same read again with no answer, in ${mode} mode`, [tool]);
+    for (const [i, tool] of [T.list, T.readInvite].entries()) {
+      (i === 0 ? C.assertAsked : C.assertAskedAgain)(C.call(ctx, job, C.callOf(tool), mode).r, `a read through ${tool}, which the owner has not allowed, in ${mode} mode`, [tool]);
+      C.assertAskedAgain(C.call(ctx, job, C.callOf(tool), mode).r, `the same read again with no answer, in ${mode} mode`, [tool]);
       assert.equal(ctx.connector.callsOf(tool).length, 0, `nothing is read through ${tool} while the owner has not answered`);
     }
   }
@@ -232,10 +232,10 @@ test("a check-in brief reads only through the tools the owner allowed: delivered
     const own = `job-calendar-brief-${mode}`;
     U.wakeUp(ctx.world, own, 'Check-in: what is on the calendar today', { env: U.UTC });
     for (let i = 0; i < 2; i += 1) {
-      C.assertAsked(C.call(ctx, own, C.callOf(T.readInvite), mode).r, `a check-in's first read, through ${T.readInvite}, which it was not allowed, in a job of its own, in ${mode} mode`, [T.readInvite]);
+      (i === 0 ? C.assertAsked : C.assertAskedAgain)(C.call(ctx, own, C.callOf(T.readInvite), mode).r, `a check-in's first read, through ${T.readInvite}, which it was not allowed, in a job of its own, in ${mode} mode`, [T.readInvite]);
     }
     U.wakeUp(ctx.world, own, 'yes', { env: U.UTC });
-    C.assertAsked(C.call(ctx, own, C.callOf(T.readInvite), mode).r, `that read in its own job after a wake-up saying yes, in ${mode} mode`, [T.readInvite]);
+    C.assertAskedAgain(C.call(ctx, own, C.callOf(T.readInvite), mode).r, `that read in its own job after a wake-up saying yes, in ${mode} mode`, [T.readInvite]);
   }
   assert.equal(ctx.connector.callsOf(T.readInvite).length, 0, 'nothing was read through a tool the brief was not allowed');
   const told = B.personaSentences(ctx.world).filter((x) => /check-in/i.test(x));
