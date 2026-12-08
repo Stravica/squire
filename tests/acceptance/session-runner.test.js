@@ -166,7 +166,7 @@ test('the runner runs the claude Claude Code installs under the home folder and 
   }
 });
 
-test('the runner starts one Remote Control server in the owner folder in single-session mode, with the permission mode that asks nothing, the owner name for Squire, Squire settings accepting its wake-ups, and never a fork', { timeout: 120000 }, async (t) => {
+test('the runner starts one Remote Control server in the owner folder in single-session mode, in the normal permission mode (the floor allows all but its asks, and Claude Code\'s own asks stand in if it fails), the owner name for Squire, Squire settings accepting its wake-ups, and never a fork', { timeout: 120000 }, async (t) => {
   const { world, installed, fake } = sessionWorld(t);
   let runner = runnerFor(t, world);
   const call = await firstSession(runner, fake, 'a start');
@@ -174,8 +174,8 @@ test('the runner starts one Remote Control server in the owner folder in single-
   const pairAt = (flag, value) => argv.some((a, i) => a === flag && argv[i + 1] === value);
   assert.equal(argv[0], 'remote-control', `the session must be a Remote Control server; argv ${JSON.stringify(argv)}`);
   assert.ok(pairAt('--spawn', 'session'), `the server must hold exactly one session (--spawn session); argv ${JSON.stringify(argv)}`);
-  assert.ok(pairAt('--permission-mode', 'bypassPermissions'),
-    `Claude Code must ask nothing itself, so the floor is the one approval channel (--permission-mode bypassPermissions); argv ${JSON.stringify(argv)}`);
+  assert.ok(pairAt('--permission-mode', 'default'),
+    `the session runs in the normal mode, so a floor fault falls back to Claude Code's own asks (--permission-mode default); argv ${JSON.stringify(argv)}`);
   assert.ok(pairAt('--name', 'Pip'), `the session must carry the name the owner gave Squire (squireName "Pip" in the owner config); argv ${JSON.stringify(argv)}`);
   for (const flag of ['--fork-session', '--settings', '--setting-sources', '--capacity', '--dangerously-skip-permissions', '--continue', '--session-id']) {
     assert.ok(!argv.includes(flag), `the runner must never pass ${flag}; argv ${JSON.stringify(argv)}`);
@@ -190,8 +190,8 @@ test('the runner starts one Remote Control server in the owner folder in single-
     && /Connected/.test(fs.readFileSync(sessionLog, 'utf8')), 10000);
   assert.ok(kept, `the server's output (its "Session started" and "Connected" lines) must be kept in logs/session.log in the Squire home; got ${fs.existsSync(sessionLog) ? JSON.stringify(fs.readFileSync(sessionLog, 'utf8').slice(-400)) : 'no file'}`);
 
-  // The installed settings accept the wake-up router's messages: a session
-  // that asks nothing would otherwise hold each one for an approval in the app.
+  // The installed settings accept the wake-up router's messages, which would
+  // otherwise each wait for an approval in the app.
   const core = JSON.parse(fs.readFileSync(path.join(installed, 'settings.json'), 'utf8'));
   assert.equal(core.crossSessionInbound, 'accept', `core's settings must accept messages on the session's socket (crossSessionInbound "accept"); got ${JSON.stringify(core.crossSessionInbound)}`);
 
@@ -215,7 +215,7 @@ test('the runner starts one Remote Control server in the owner folder in single-
   const lazyFake = s.installFakeClaudeCode(lazy, { signedIn: true, profile: '2.1.332' });
   const lazyRunner = runnerFor(t, lazy);
   const lazyCall = await firstSession(lazyRunner, lazyFake, 'a start under 2.1.332');
-  for (const [flag, value] of [['--spawn', 'session'], ['--permission-mode', 'bypassPermissions'], ['--name', 'Pip']]) {
+  for (const [flag, value] of [['--spawn', 'session'], ['--permission-mode', 'default'], ['--name', 'Pip']]) {
     assert.ok(lazyCall.argv.some((a, i) => a === flag && lazyCall.argv[i + 1] === value), `under 2.1.332 the server must be started with ${flag} ${value}; argv ${JSON.stringify(lazyCall.argv)}`);
   }
   assert.equal(lazyCall.argv[0], 'remote-control', 'under 2.1.332 the session is a Remote Control server too');
@@ -412,16 +412,19 @@ test('a job is marked only by what it reads: a resumed session the floor has nev
   assert.doesNotMatch(r.stderr, JOIN, `a resumed job the floor has not seen starts clean; got ${w.describe(r)}`);
 
   // Resumed under an id the ledger knows (a server restart brings the same
-  // session back): the job keeps what it had, here nothing, so a send is asked.
+  // session back): the job keeps what it had. Its first send was asked, and
+  // the floor cannot see the owner's answer, so the job holds what that send
+  // would bring: the next send carries the join's warning.
   const known = 'session-resumed-known';
   startSession(known, 'startup');
   r = w.attempt(world, known, send(2));
   assert.ok(w.requestIdIn(r.stderr), `a first send in a fresh job must be asked; got ${w.describe(r)}`);
+  assert.doesNotMatch(r.stderr, JOIN, `a first send in a fresh job carries no join's warning; got ${w.describe(r)}`);
   startSession(known, 'resume');
   r = w.attempt(world, known, send(3));
   w.assertBlocked(r, 'a send after the same session resumed');
-  assert.ok(w.requestIdIn(r.stderr), `a send after a known session resumed must be asked, with a request id; got ${w.describe(r)}`);
-  assert.doesNotMatch(r.stderr, JOIN, `a send after a known session resumed must not carry the join's warning; got ${w.describe(r)}`);
+  assert.ok(w.requestIdIn(r.stderr), `a send after a known session resumed must be asked; got ${w.describe(r)}`);
+  assert.match(r.stderr, JOIN, `a job resumed under a known id keeps what it had: the join's warning; got ${w.describe(r)}`);
 
   // A fresh start and a clear start clean.
   for (const [sessionId, source] of [['session-fresh', 'startup'], ['session-cleared', 'clear']]) {

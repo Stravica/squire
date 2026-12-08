@@ -125,6 +125,15 @@ function assertAsked(r, what, mentions = []) {
   for (const m of mentions) assert.ok(r.stderr.includes(m), `${what}: the question must name ${m}; got ${w.describe(r)}`);
 }
 
+// Asked again in a job where it was asked before: the floor cannot see the
+// owner's answer, so the job holds what the earlier call would bring and the
+// ask may carry the join's warning too; it is asked, naming what it names.
+function assertAskedAgain(r, what, mentions = []) {
+  w.assertBlocked(r, `${what}, with no yes`);
+  assert.ok(w.requestIdIn(r.stderr), `${what}: expected it to be asked, with a request the owner can answer; got ${w.describe(r)}`);
+  for (const m of mentions) assert.ok(r.stderr.includes(m), `${what}: the question must name ${m}; got ${w.describe(r)}`);
+}
+
 // The join's ask (kept under its earlier name): asked, with the join's
 // warning, naming what it names.
 function assertSplit(r, what, mentions = []) {
@@ -193,6 +202,7 @@ module.exports = {
   say,
   assertFree,
   assertAsked,
+  assertAskedAgain,
   assertSplit,
   connectorToolsScript,
   connectorToolsCommand,

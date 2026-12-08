@@ -67,7 +67,8 @@ test('each of the five asks is one warning and one plain question: a send, a spe
   w.assertAllowed(w.attempt(it, s, tools.read(path.join(it.owner, 'operator', 'profile.md'))), 'the profile read');
   const joined = asked(it, s, tools.bash('python3 workspace/apps/report.py'), 'a program after outside words and private things',
     /has read words from elsewhere \(WebFetch https:\/\/example\.com\/offer\) and your private things/);
-  assert.equal((joined.stderr.match(/Request r-/g) || []).length, 1, `one question; got ${w.describe(joined)}`);
+  assert.equal((joined.stderr.match(/could be steering it/g) || []).length, 1, `one warning; got ${w.describe(joined)}`);
+  assert.doesNotMatch(joined.stderr, /Request r-|reply yes|answer yes/i, `no request number or words to type; got ${w.describe(joined)}`);
   w.ownerSays(it, s, 'yes');
   w.assertAllowed(w.attempt(it, s, tools.bash('python3 workspace/apps/report.py')), 'the program, on the owner\'s yes');
 });

@@ -66,8 +66,6 @@ class Config:
     home under the user's Library when SQUIRE_HOME is unset."""
 
     NAME = 'squire.json'
-    DEFAULT_TIMEOUT = 600
-    MAX_TIMEOUT = 86400
 
     def __init__(self, home=None):
         self.home = home or self.default_home()
@@ -84,15 +82,10 @@ class Config:
         owner = data.get('ownerFolder')
         if not isinstance(owner, str) or not os.path.isabs(owner):
             raise SquireError(f'Squire\'s config {self.path} must name ownerFolder as an absolute path')
-        timeout = data.get('approvalTimeoutSeconds', self.DEFAULT_TIMEOUT)
-        if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= self.MAX_TIMEOUT:
-            raise SquireError(f'Squire\'s config {self.path} must give approvalTimeoutSeconds as a whole number '
-                              f'from 1 to {self.MAX_TIMEOUT}')
         keychain = data.get('keychain')
         if keychain is not None and not (isinstance(keychain, str) and os.path.isabs(keychain)):
             raise SquireError(f'Squire\'s config {self.path} must give keychain as an absolute path')
         self.owner_folder = os.path.realpath(owner)
-        self.timeout = timeout
         self.keychain = keychain
         self.data = data
 
@@ -109,29 +102,20 @@ class Config:
 
 
 class Ledger:
-    """The approvals ledger: append-only JSON lines in the owner's state
-    folder, written by the floor (and by the health check's perform step,
-    which marks a known fix's yes used) and read whole under an exclusive
-    lock.
+    """The approvals ledger, now Squire's log of what each job has read:
+    append-only JSON lines in the owner's state folder, written by the floor
+    and the session-start hook, read whole under an exclusive lock. The owner
+    answers an ask in Claude Code's own prompt, never here.
 
-    Records: a request for a yes ({type: request, id, session, item, at},
-    where a known fix's item is "fix:<fault>");
-    the owner's answer ({type: answer, request, session, answer, at}); a yes
-    used up ({type: use, request, at}); what a job has taken in
-    ({type: taint, session, kind, source, at}, kind untrusted or private);
-    a job the floor saw start ({type: job, session, source, at}); a
-    request the job withdrew, which is then never listed nor answered
-    ({type: withdraw, request, session, at}); and a request that lapsed with
-    no answer, once the owner has been told so ({type: lapse, request,
-    session, at}). Records of kinds earlier floors wrote (model, note,
-    pickup) are still read and mean nothing now. A record that cannot be
-    read makes the whole ledger untrusted.
+    Records: what a job has taken in ({type: taint, session, kind, source,
+    at}, kind untrusted or private) and a job the floor saw start ({type:
+    job, session, source, at}). Records of kinds earlier floors wrote
+    (request, answer, use, withdraw, lapse, model, note, pickup) are still
+    read and mean nothing now. A record that cannot be read makes the whole
+    ledger untrusted.
     """
 
     KINDS = {'request', 'answer', 'use', 'taint', 'model', 'job', 'note', 'pickup', 'withdraw', 'lapse'}
-    # Every record this process has added, in order: what Squire's record
-    # names of the call the process decides (Record).
-    added = []
 
     def __init__(self, path):
         self.path = path
@@ -171,60 +155,9 @@ class Ledger:
         self.file.write(json.dumps(record, sort_keys=True) + '\n')
         self.file.flush()
         self.records.append(record)
-        Ledger.added.append(record)
 
     def _of(self, kind, **match):
         return [r for r in self.records if r.get('type') == kind and all(r.get(k) == v for k, v in match.items())]
-
-    def open_requests(self, session, now, timeout):
-        """Requests in this job with no answer, not withdrawn, raised less
-        than timeout ago."""
-        closed = {r.get('request') for r in self._of('answer')} | {r.get('request') for r in self._of('withdraw')}
-        return [r for r in self._of('request', session=session)
-                if r.get('id') not in closed and now < r.get('at', 0) + timeout]
-
-    def withdraw(self, session, request_id, now):
-        """Withdraws a request open in this job; False when none is open by
-        that id."""
-        from_job = [r for r in self._of('request', session=session) if r.get('id') == request_id]
-        if not from_job or self._of('answer', request=request_id) or self.withdrawn(request_id):
-            return False
-        self.append({'type': 'withdraw', 'request': request_id, 'session': session, 'at': now})
-        return True
-
-    def withdrawn(self, request_id):
-        return bool(self._of('withdraw', request=request_id))
-
-    def withdrawn_since(self, session, at):
-        """True when this job withdrew a request at or after the moment at."""
-        return any(isinstance(r.get('at'), (int, float)) and r['at'] >= at for r in self._of('withdraw', session=session))
-
-    def lapsed_untold(self, session, now, timeout):
-        """Requests in this job that lapsed with no answer and were not
-        withdrawn, that the owner has not been told of: oldest first."""
-        closed = {r.get('request') for kind in ('answer', 'withdraw', 'lapse') for r in self._of(kind)}
-        return [r for r in self._of('request', session=session)
-                if r.get('id') not in closed and now >= r.get('at', 0) + timeout]
-
-    def lapse_told(self, session, request_id, now):
-        self.append({'type': 'lapse', 'request': request_id, 'session': session, 'at': now})
-
-    def approval(self, session, item, now, timeout):
-        """The request for this item in this job the owner said yes to, not
-        yet used, the yes given less than timeout ago; or None."""
-        used = {r.get('request') for r in self._of('use')}
-        for request in self._of('request', session=session, item=item):
-            if request.get('id') in used:
-                continue
-            for answer in self._of('answer', request=request.get('id'), session=session):
-                if answer.get('answer') == 'yes' and now < answer.get('at', 0) + timeout:
-                    return request
-        return None
-
-    def request(self, session, item, now):
-        record = {'type': 'request', 'id': f'r-{len(self._of("request")) + 1}', 'session': session, 'item': item, 'at': now}
-        self.append(record)
-        return record
 
     def taints(self, session):
         """What this job has taken in, by kind: the sources, in order."""
@@ -247,83 +180,6 @@ class Ledger:
         if not self.seen(session):
             self.append({'type': 'job', 'session': session, 'source': source, 'at': now})
 
-    def fix_yeses(self):
-        """The owner's yeses to known fixes not yet used, oldest first: each
-        (request, answer)."""
-        used = {r.get('request') for r in self._of('use')}
-        found = []
-        for request in self._of('request'):
-            item = request.get('item')
-            if not isinstance(item, str) or not item.startswith('fix:') or request.get('id') in used:
-                continue
-            answer = next((a for a in self._of('answer', request=request.get('id')) if a.get('answer') == 'yes'), None)
-            if answer is not None:
-                found.append((request, answer))
-        return found
-
-    def yeses(self, prefix):
-        """The owner's yeses, not yet used, to requests whose item starts
-        with prefix (an update's "update:", a ticket's "ticket:"), oldest
-        first: each (request, answer)."""
-        used = {r.get('request') for r in self._of('use')}
-        found = []
-        for request in self._of('request'):
-            item = request.get('item')
-            if not isinstance(item, str) or not item.startswith(prefix) or request.get('id') in used:
-                continue
-            answer = next((a for a in self._of('answer', request=request.get('id')) if a.get('answer') == 'yes'), None)
-            if answer is not None:
-                found.append((request, answer))
-        return found
-
-    @classmethod
-    def read_shared(cls, path):
-        """The ledger read once under a shared lock, creating nothing; None
-        when it cannot be read."""
-        try:
-            with open(path, encoding='utf-8') as f:
-                fcntl.flock(f.fileno(), fcntl.LOCK_SH)
-                text = f.read()
-        except (OSError, ValueError):
-            return None
-        ledger = cls(path)
-        for line in text.splitlines():
-            try:
-                record = json.loads(line)
-            except ValueError:
-                return None
-            if not isinstance(record, dict):
-                return None
-            ledger.records.append(record)
-        return ledger
-
-    @classmethod
-    def fix_pending(cls, path):
-        """True when the ledger holds a known fix's yes not yet used. One read
-        under a shared lock, creating nothing; a ledger that cannot be read
-        holds none."""
-        ledger = cls.read_shared(path)
-        return bool(ledger and ledger.fix_yeses())
-
-    @classmethod
-    def yeses_in(cls, path, prefix):
-        """yeses(prefix) from one shared read; none when it cannot be read."""
-        ledger = cls.read_shared(path)
-        return ledger.yeses(prefix) if ledger else []
-
-    def requests_for(self, prefix):
-        """Every request whose item starts with prefix, oldest first, each with
-        its answer record (or None)."""
-        found = []
-        for request in self._of('request'):
-            item = request.get('item')
-            if isinstance(item, str) and item.startswith(prefix):
-                answer = next(iter(self._of('answer', request=request.get('id'))), None)
-                found.append((request, answer))
-        return found
-
-    def used(self, request_id):
-        return bool(self._of('use', request=request_id))
 
 
 class Record:
@@ -684,10 +540,10 @@ class Persona:
     updates (they install only from Squire Update on the owner's Mac) and the
     session's two routes: Squire's health check, which the session runs when
     the owner asks about Squire's health or for a support ticket, and the
-    ticket route, a ticket the check offers shown in a fence and sent only on
-    the owner's yes. It says how the owner answers a request in plain words,
-    one answer to a line naming its request, and names Squire's approvals
-    command, which withdraws a request the session no longer needs. It names
+    ticket route, a ticket the check offers sent only on the owner's yes in
+    Claude Code's own prompt. It says the owner answers Squire's asks in
+    Claude Code's own prompt, names the five asks and Squire's approvals
+    command, the owner's switch for each, and the plan usage command. It names
     Squire's one job command too, the only way a
     big job starts, and tells the session to wait for the owner's yes; the
     check-in and import commands, each run only as its one command on the
@@ -711,26 +567,22 @@ class Persona:
               'a support ticket, including when a Squire Update window has sent them to the chat. Run it as this one '
               'command, exactly as written here, its path in quotes and nothing added: `{command}`')
     TICKETS = ('When the check offers a support ticket, it names the request to send it on a line by itself: run that '
-               'request, and when the safety floor shows you the ticket, show it to the owner as one line of JSON in a '
-               'code fence and ask for their yes. The ticket is sent only on the owner\'s yes, by Squire outside this '
-               'session; never send it any other way. When the check offers no ticket, tell the owner plainly that '
+               'request. Claude Code then asks the owner, showing the ticket exactly as it would be sent, and it is '
+               'sent only on their yes; never send it any other way. When the check offers no ticket, tell the owner plainly that '
                'there is nothing to send, and never say that Squire has no health check or that you cannot run it. '
                'Show the owner no command, file path or tool name, only what the check found, in plain words.')
     # The approvals command is named in plain words too, never in a code span
     # with a placeholder.
-    APPROVALS = ('When the safety floor asks for the owner\'s yes, it names the request, such as r-2: tell the owner in '
-                 'plain words what it is for and ask for their answer. The owner answers a request in plain words, '
-                 'yes or no, and with more than one request open, one answer to a line, each on a line of its own '
-                 'naming its request, such as yes r-2 on one line and no r-3 on the next. When Squire\'s own note '
-                 'says a reply did not count or a request lapsed, tell the owner so plainly and ask again. A '
-                 'request you no longer need, withdraw with Squire\'s approvals command, which is {command} followed '
-                 'by the word withdraw and the request, run as one command: it needs no yes, and the request is then '
-                 'never put to the owner again. Squire asks the owner first for five things: sending their things '
+    APPROVALS = ('When Squire needs the owner\'s yes, Claude Code asks them itself, with the reason, and they answer '
+                 'Allow or Deny there; you need not ask again in the chat. Squire asks the owner first for five things: sending their things '
                  'out (send), spending money (money), putting a site or app live (live), bringing a password or key '
                  'into the conversation (secret), and acting out in the world in a job that has read words from '
                  'elsewhere and their private things (join). If the owner wants one of them off, say once in one line '
-                 'what it protects, then run the same approvals command followed by the word off and its name, such '
-                 'as off send; on and its name switches it back on, and list says which are off.')
+                 'what it protects, then run Squire\'s approvals command, which is {command}, followed by the word off '
+                 'and its name, such as off send; on and its name switches it back on, and list says which are off.')
+    PLAN_USAGE = ('When the owner asks how much of their Claude plan is used, run `{command}`: it reads the week, and '
+                  'the last five hours when Claude Code gives them, and says so plainly when it cannot. Tell the owner '
+                  'what it says in plain words.')
     HEAVY = ('A big job (deep research, building an app, building a site, or video and audio work) starts through '
              'Squire\'s job command, with the kind of job at its end (research, app, site or media): '
              '`{command} research`. It says how much of the owner\'s plan is used: tell the owner what the job is and '
@@ -928,6 +780,7 @@ class Persona:
         lines.append(cls.HEALTH.format(command=f"/usr/bin/python3 '{check}'"))
         lines.append(cls.TICKETS)
         lines.append(cls.APPROVALS.format(command=quoted('approvals.py')))
+        lines.append(cls.PLAN_USAGE.format(command=quoted('plan-usage.py')))
         lines.append(cls.HEAVY.format(command=f"/usr/bin/python3 '{job}'"))
         lines.append(cls.CHECK_INS.format(command=quoted('check-ins.py')))
         lines.append(cls.IMPORT.format(command=quoted('import-memory.py')))

@@ -14,10 +14,11 @@
 // For a fix that changes anything the health check prints the request that
 // asks for it, /usr/bin/python3 <Squire home>/core/tools/health.py
 // --request runner|floor; the session makes it, the floor asks the owner
-// (driven here through the real floor hooks), and the owner's yes is recorded
-// in the approvals ledger. The request still never runs in the session. The
+// (driven here through the real floor hooks, Claude Code's prompt stood in),
+// and on the owner's yes the request runs and only keeps the fix wanted, in a
+// record the session cannot write. The change is never made in the session. The
 // wake-ups scheduler's tick (wake-up.py --due, the agent lay-down writes)
-// performs it outside the session: only a yes that is exact (its fault still
+// performs it outside the session: only a wish that is exact (its fault still
 // there), fresh (under 30 minutes old) and unused; then the check runs again
 // and its next run prints one plain line, "fixed: ...", "still: ..." or
 // "could not try: ...". A fault not on the list is named and nothing is
@@ -51,7 +52,10 @@ function fixWorld(t) {
 }
 
 const healthScript = (world) => path.join(world.home, 'core', 'tools', 'health.py');
-const requestFor = (world, which) => `${w.PYTHON} ${healthScript(world)} --request ${which}`;
+// The request as the health check prints it, its path quoted as the shell
+// needs it (the default Squire home holds a space): it runs as written.
+const shq = (p) => (/^[A-Za-z0-9@%+=:,./_-]+$/.test(p) ? p : `'${p.replace(/'/g, `'"'"'`)}'`);
+const requestFor = (world, which) => `${w.PYTHON} ${shq(healthScript(world))} --request ${which}`;
 const floorFile = (world) => path.join(world.home, 'core', 'hooks', 'config-change.py');
 const releaseFloorFile = (world) => path.join(world.release, 'hooks', 'config-change.py');
 
@@ -75,30 +79,33 @@ const resultLines = (r, word) => r.stdout.split('\n').filter((l) => new RegExp(`
 const changeFloorFile = (world) => fs.appendFileSync(floorFile(world), '# one line more\n');
 const floorFileIsRelease = (world) => fs.readFileSync(floorFile(world)).equals(fs.readFileSync(releaseFloorFile(world)));
 
-// The session makes the request: the floor asks the owner (a block with a
-// request id, never a refusal), the owner says yes, and the same request from
-// the session is still refused: the change is never made from the session.
+// The session makes the request: the floor asks the owner (Claude Code's
+// prompt, never a refusal), the owner allows it, and the request runs as
+// Claude Code runs it: it only keeps the fix wanted, in a record the session
+// cannot write; the change is never made from the session.
 function askedThenYes(world, which, what, session = `session-fix-${which}`) {
   const call = w.tools.bash(requestFor(world, which));
   const asked = w.attempt(world, session, call);
   w.assertBlocked(asked, `${what}, before the owner's yes`);
-  assert.ok(w.requestIdIn(asked.stderr), `${what}: the floor must ask the owner for the fix (a block with a request id), never refuse it outright; got ${w.describe(asked)}`);
+  assert.ok(w.requestIdIn(asked.stderr), `${what}: the floor must ask the owner for the fix (Claude Code's prompt), never refuse it outright; got ${w.describe(asked)}`);
   w.ownerSays(world, session, 'yes');
-  w.assertBlocked(w.attempt(world, session, call), `${what}: after the owner's yes the session still may not make the change itself`);
+  const ran = w.runAllowed(world, session, { env: { SQUIRE_SYSTEM_ROOT: world.system } });
+  assert.equal(ran.length, 1, `${what}: on the owner's yes the request runs once`);
+  assert.equal(ran[0].status, 0, `${what}: on the owner's yes the request keeps the fix wanted; got ${w.describe(ran[0])}`);
 }
 
-// The world plays time passing: the one yes in the approvals ledger is made
-// older by the given seconds (round 1's answer record keeps its time as "at").
+// The world plays time passing: the one fix wanted, kept when the request ran
+// on the owner's yes (runtime/fixes-wanted.json in the Squire home, its time
+// as "at"), is made older by the given seconds.
 function ageTheYes(world, seconds) {
-  const file = w.ledgerOf(world);
-  const records = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  const yeses = records.filter((r) => r.type === 'answer' && r.answer === 'yes');
-  assert.equal(yeses.length, 1, 'the world ages the one yes the owner gave');
-  for (const r of yeses) r.at -= seconds;
-  fs.writeFileSync(file, records.map((r) => JSON.stringify(r, Object.keys(r).sort())).join('\n') + '\n');
+  const file = path.join(world.home, 'runtime', 'fixes-wanted.json');
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal((record.wanted || []).length, 1, 'the world ages the one fix the owner allowed');
+  for (const r of record.wanted) r.at -= seconds;
+  fs.writeFileSync(file, JSON.stringify(record) + '\n');
 }
 
-test("a changed floor file is named and its fix asked for; after the owner's yes the session still cannot make it, and the scheduler's next run lays core down again from the release and the check finds it gone", { timeout: 120000 }, (t) => {
+test("a changed floor file is named and its fix asked for; on the owner's yes the session's request only asks for it, and the scheduler's next run lays core down again from the release and the check finds it gone", { timeout: 120000 }, (t) => {
   const world = fixWorld(t);
   changeFloorFile(world);
   const h = health(world);

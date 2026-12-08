@@ -1248,14 +1248,11 @@ test("a session run of the update tool to install a staged release is refused, n
 // it printed for that message, when it names the version and Squire Update.
 const noteIn = (r, version) => (r.stdout.includes(version) && r.stdout.includes('Squire Update') ? r.stdout : null);
 
-test("Squire's own note that a release is waiting comes with the owner's next message once, names the version and Squire Update and no command, path or terminal, never comes with a bare yes or no, and comes again only after seven days", LONG, async (t) => {
+test("Squire's own note that a release is waiting comes with the owner's next message once, names the version and Squire Update and no command, path or terminal, and comes again only after seven days", LONG, async (t) => {
   const rw = await healthyWorld(t);
   const release = R.buildRelease(rw, { version: NEXT });
   stage(rw, release);
   const session = `${SESSION}-note`;
-  for (const bare of ['yes', 'no']) {
-    assert.equal(noteIn(R.owner(rw, session, bare), NEXT), null, `a bare "${bare}" never carries the note, so it cannot be read as part of an answer`);
-  }
   const first = R.owner(rw, session, 'hello, how is the backup doing?');
   const note = noteIn(first, NEXT);
   assert.ok(note, `the owner's next message must carry Squire's own note naming ${NEXT} and Squire Update; the hook printed ${JSON.stringify(first.stdout)}`);

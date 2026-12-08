@@ -1,7 +1,11 @@
 """Squire's safety floor, run by Claude Code before every tool call.
 
-Reads the hook event as JSON on stdin. Exit 0 lets the call through; exit 2
-holds it, with the reason on stderr for Squire to tell the owner.
+Reads the hook event as JSON on stdin and answers Claude Code with one JSON
+object on stdout, exit 0: allow; ask, with the reason, which is Claude
+Code's own prompt (in the app, the browser and the phone alike), answered by
+the owner with Allow or Deny; or deny, with the reason, for the few things
+never the session's. A floor that cannot check a call asks rather than
+blocks, so a fault never leaves Squire dead.
 
 Reads, new files and programs run. Squire keeps five safe defaults and asks
 the owner first for each, with one warning and one plain question: sending
@@ -21,9 +25,11 @@ Squire itself or Claude Code's settings, with a warning.
 Two marks: a read of material from elsewhere (a download, a transcript,
 kept research, a web page, a search, a connector's read, the browser) marks
 the job as holding words from elsewhere; a read of the owner's private
-folders marks it as holding the owner's private things. Only the approvals
-ledger is never the session's to write: only the owner's own message
-answers Squire.
+folders marks it as holding the owner's private things. The approvals
+ledger is the floor's log of what each job has read, never the session's to
+write, and Squire's hooks and lay-down are never the session's to run: a yes
+is the owner's own, in Claude Code's prompt, never words the session or a
+wake-up could write.
 """
 
 import fnmatch
@@ -44,12 +50,22 @@ from urllib.parse import unquote_plus, urlsplit
 CORE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 PYTHON = '/usr/bin/python3'
 
+
+def answer(decision, reason=''):
+    """Claude Code's answer: allow, ask or deny, with the reason the owner
+    sees in the prompt."""
+    said = {'hookEventName': 'PreToolUse', 'permissionDecision': decision}
+    if reason:
+        said['permissionDecisionReason'] = reason
+    sys.stdout.write(json.dumps({'hookSpecificOutput': said}) + '\n')
+
+
 try:
     sys.path.insert(0, os.path.join(CORE, 'lib'))
     from squire import Config, FirstConversation, Ledger, Paths, Record, Runtime, SquireError
 except Exception:
-    sys.stderr.write("Squire's safety floor cannot load its core library, so this tool call is blocked.\n")
-    sys.exit(2)
+    answer('ask', 'Squire\'s safety floor could not load its core library, so it could not check this; you decide.')
+    sys.exit(0)
 
 
 class Word(str):
@@ -199,18 +215,16 @@ class FixRequest:
     check prints it: /usr/bin/python3 <Squire home>/core/tools/health.py
     --request runner|floor|sign-in, its path quoted or not (the default
     Squire home holds a space). The floor asks the owner for it, naming the
-    one fault and its fix, and records the yes for the outside job; the
-    request itself never runs in the session, yes or no, and the yes is left
-    unused for the wake-ups scheduler, which makes the fix outside the
-    session."""
+    one fault and its fix. On the owner's Allow the request runs and keeps
+    the fix wanted in the Squire home, where the wake-ups scheduler finds it
+    and makes the fix outside the session."""
 
     FIXES = {
         'runner': 'reload Squire\'s background jobs, the known fix for Squire\'s session runner not running',
         'floor': 'lay Squire\'s core down again from Squire\'s release folder, the known fix for a changed floor file',
         'sign-in': 'sign Squire in to Claude again before its sign-in ends (the sign-in page opens in the browser)',
     }
-    APPROVED = ('The owner said yes to request {id}: {what}. Squire\'s scheduler makes this fix outside the session '
-                'within a minute; the session never makes it, so nothing ran here.')
+    ASKS = 'Squire asks before a known fix: {what}. On your yes, Squire makes it within a minute.'
 
     @classmethod
     def of(cls, floor, tool, data):
@@ -229,45 +243,25 @@ class FixRequest:
         return argv[-1] if floor.is_core_tool(script, 'health.py') else None
 
     @classmethod
-    def settle(cls, ledger, session, fault, timeout):
-        """Asks the owner, or, once the owner has said yes, blocks with the
-        yes left for the outside job."""
-        now = time.time()
-        item = f'fix:{fault}'
-        what = cls.FIXES[fault]
-        approved = ledger.approval(session, item, now, timeout)
-        if approved:
-            return 2, cls.APPROVED.format(id=approved['id'], what=what)
-        pending = ledger.open_requests(session, now, timeout)
-        mine = next((r for r in pending if r.get('item') == item), None)
-        if mine is None:
-            mine = ledger.request(session, item, now)
-            pending.append(mine)
-        reason = Floor.ASK.format(id=mine['id'], what=what + '. Squire\'s scheduler makes it outside the session '
-                                  'once the owner says yes')
-        if len(pending) > 1:
-            reason += Floor.OPEN.format(ids=', '.join(r['id'] for r in pending))
-        return 2, reason
+    def settle(cls, fault):
+        """The ask, naming the one fault and its fix."""
+        return 'ask', cls.ASKS.format(what=cls.FIXES[fault])
 
 
 class ShownRequest:
     """The session's request to send a support ticket (ticket.py --send
-    <ticket id>), as the health check prints it. It never runs in the
-    session, yes or no. The floor asks the owner for it with a block that
-    shows exactly what the yes approves: one line naming the request, then
-    the outbox file's bytes, then one empty line and the words that make the
-    session show that text inside one fenced code block. The request records
-    what its block showed (the outbox file's and its state record's digest),
-    so a yes binds only those bytes; the scheduler acts on it outside the
-    session. It is the send's ask, with the send's warning."""
+    <ticket id>), as the health check prints it: the send's ask, with the
+    send's warning, whose reason shows exactly what a yes sends, the outbox
+    file's bytes. The floor keeps what it showed (the outbox file's and its
+    state record's digest) in the Squire home, where the session cannot
+    write; on the owner's Allow the request runs and the ticket is sent only
+    while it is still exactly those bytes. Spelt any other way, a ticket's
+    send is the send's ask too (ShownRequest.named)."""
 
     TOOLS = {'--send': 'ticket.py'}
     VALUES = {'--send': re.compile(r'^t-[0-9a-f]{32}\Z')}
-    RELAY = ('Show the owner the text above inside a fenced code block: a line of three backticks with no language name, '
-             'then the text exactly as written, unchanged, with nothing added inside the fence, then a line of three '
-             'backticks. Your own words go only outside the fence. Then wait for their answer.')
-    APPROVED = ('The owner said yes to request {id}: {what}. Squire\'s scheduler does this outside the session within a '
-                'minute; the session never does, so nothing ran here.')
+    SHOWN = 'tickets-shown.json'
+    OTHERWISE = 'send a support ticket to Squire\'s support intake'
 
     @classmethod
     def of(cls, floor, tool, data):
@@ -306,62 +300,33 @@ class ShownRequest:
         except (UnicodeDecodeError, ValueError, AttributeError):
             text, digest = None, None
         if text is None or not isinstance(digest, str) or '\r' in text:
-            return None, f'Squire has no support ticket {value} waiting to send, so nothing was asked.', None
+            return None, f'Squire has no support ticket {value} waiting to send, so there is nothing to send.', None
         return (f'ticket:{value}:{hashlib.sha256(data).hexdigest()}:{digest}',
                 'send this support ticket to Squire\'s support intake, exactly as it follows', text.rstrip('\n'))
 
     @classmethod
-    def settle(cls, floor, ledger, session, flag, value):
+    def settle(cls, floor, flag, value):
+        """The send's ask showing the ticket's bytes, what it showed kept for
+        the send to check; or, with no such ticket waiting, a deny saying
+        there is nothing to send."""
         item, what, text = cls.shown(floor.config.home, flag, value)
         if item is None:
-            return 2, what
-        now = time.time()
-        approved = ledger.approval(session, item, now, floor.config.timeout)
-        if approved:
-            return 2, cls.APPROVED.format(id=approved['id'], what=what)
-        pending = ledger.open_requests(session, now, floor.config.timeout)
-        mine = next((r for r in pending if r.get('item') == item), None)
-        if mine is None:
-            mine = ledger.request(session, item, now)
-            pending.append(mine)
-        head = Floor.ASK.format(id=mine['id'], what=f'{Floor.WARN["send"]}: {what}')
-        if len(pending) > 1:
-            head += Floor.OPEN.format(ids=', '.join(r['id'] for r in pending))
-        return 2, f'{head}\n{text}\n\n{cls.RELAY}'
-
-
-class WithdrawCommand:
-    """The session withdrawing a request it no longer needs, with Squire's
-    approvals command in its one plain spelling:
-    /usr/bin/python3 '<Squire home>/core/tools/approvals.py' withdraw <request>.
-    A withdrawal answers nothing and lets nothing run, so it is free: as the
-    floor lets it run, it records the request withdrawn when it is open in
-    this job, and from then on that request is never listed to the owner nor
-    answered. A request of another job, one answered or one not open is left
-    as it is (the command then says it is not withdrawn). Spelt any other way
-    the approvals command stays as any program naming Squire's home is
-    (Floor.judge_argv)."""
-
-    SCRIPT = 'approvals.py'
-    REQUEST = re.compile(r'r-[0-9]{1,9}')
+            return 'deny', what
+        try:
+            Runtime.update(floor.config.home, cls.SHOWN,
+                           lambda old: {**old, 'tickets': {**(old.get('tickets') if isinstance(old.get('tickets'), dict)
+                                                              else {}), value: item}})
+        except OSError:
+            pass
+        return 'ask', f'{Floor.WARN["send"]}: {what}\n{text}'
 
     @classmethod
-    def of(cls, floor, tool, data):
-        """The request a Bash call withdraws, when it is exactly the
-        withdrawal as its whole command; else None."""
-        argv = Floor.one_command(tool, data)
-        if argv is None or len(argv) != 4 or argv[2] != 'withdraw' or not cls.REQUEST.fullmatch(str(argv[3])) \
-                or not os.path.isabs(argv[1]):
-            return None
-        return str(argv[3]) if floor.is_core_tool(floor.path(argv[1], strict=False), cls.SCRIPT) else None
-
-    @classmethod
-    def settle(cls, floor, session, request_id):
-        with Ledger(floor.config.ledger_path) as ledger:
-            now = time.time()
-            if any(r.get('id') == request_id for r in ledger.open_requests(session, now, floor.config.timeout)):
-                ledger.withdraw(session, request_id, now)
-        return 0, ''
+    def named(cls, floor, tool, data):
+        """True for a Bash call that names Squire's ticket tool and its send
+        in any other spelling."""
+        command = data.get('command') if tool == 'Bash' else None
+        return isinstance(command, str) and '--send' in command \
+            and floor.names_tool(ShellCommand(command), cls.TOOLS['--send'])
 
 
 class WebsiteCommand:
@@ -386,8 +351,8 @@ class WebsiteCommand:
     SITES = os.path.join('workspace', 'sites')
     PREVIEWS = 'site-previews.json'
     DEPLOY_YESES = 'site-deploys.json'
-    NOT_KEPT = ('Squire\'s safety floor could not keep the record of your yes to this deploy, which the deploy checks '
-                'the site\'s folder against before it puts anything live, so nothing ran. Say yes to it again: {what}')
+    NOT_KEPT = ('Squire\'s safety floor could not keep its record of this deploy, which the deploy checks the site\'s '
+                'folder against before it puts anything live, so nothing ran. Try the deploy again: {what}')
     RECORD = 'cloudflare.json'
     KEEP = 200
     NAME = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
@@ -414,8 +379,8 @@ class WebsiteCommand:
     def keep_paid(cls, floor, account):
         """The ask for the set-up run again to keep what costs money: the
         words naming each paid item the set-up last named on this account,
-        from its record in the Squire home, and the item a yes covers, bound
-        to exactly those items."""
+        from its record in the Squire home (the set-up keeps nothing it has
+        not named)."""
         record = Runtime.read(floor.config.home, cls.PAID)
         items = record.get('items') if record.get('accountId') == account.lower() else None
         items = [i for i in items if isinstance(i, dict) and isinstance(i.get('name'), str)
@@ -424,8 +389,7 @@ class WebsiteCommand:
             what = cls.KEEP_WORDS.format(account=account, items='; '.join(f'{i["name"]} ({i["price"]})' for i in items))
         else:
             what = cls.KEEP_NOTHING.format(account=account)
-        bound = json.dumps([account.lower(), items], sort_keys=True, ensure_ascii=False)
-        return what, 'keep-paid:' + hashlib.sha256(bound.encode('utf-8')).hexdigest()
+        return what
 
     @staticmethod
     def quoted(path):
@@ -456,9 +420,9 @@ class WebsiteCommand:
             with Ledger(floor.config.ledger_path) as ledger:
                 return floor.settle(ledger, session, tool, data, 'act', command, taints)
         if asked[0] == 'keep-paid':
-            what, item = cls.keep_paid(floor, asked[1])
+            what = cls.keep_paid(floor, asked[1])
             with Ledger(floor.config.ledger_path) as ledger:
-                return floor.settle(ledger, session, tool, data, 'ask:money', what, taints, item=item)
+                return floor.settle(ledger, session, tool, data, 'ask:money', what, taints)
         _, given, name = asked
         folder = floor.path(given, strict=False) or given
         own = os.path.realpath(os.path.join(floor.owner, cls.SITES, name))
@@ -477,19 +441,20 @@ class WebsiteCommand:
         elif digest is None or digest != cls.previewed(floor, session, folder):
             preview = f'{PYTHON} -m {Floor.PREVIEW_MODULE} 0 --bind 127.0.0.1 --directory {cls.quoted(folder)}'
             what += cls.NOT_SEEN.format(preview=preview)
-        item = 'site:' + hashlib.sha256(json.dumps([folder, name, digest, account, subdomain]).encode('utf-8')).hexdigest()
         with Ledger(floor.config.ledger_path) as ledger:
-            answer = floor.settle(ledger, session, tool, data, 'ask:live', what, taints, item=item)
-        if answer[0] == 0 and is_own and digest is not None and not cls.said_yes(floor, folder, name, digest):
-            return 2, cls.NOT_KEPT.format(what=command)
+            answer = floor.settle(ledger, session, tool, data, 'ask:live', what, taints)
+        if is_own and digest is not None and not cls.said_yes(floor, folder, name, digest):
+            return 'deny', cls.NOT_KEPT.format(what=command)
         return answer
 
     @classmethod
     def said_yes(cls, floor, folder, name, digest):
-        """The deploy the floor lets run on the owner's yes, kept with the
-        digest of the folder's content that yes covered, in a runtime record
-        the session cannot write: the deploy compares the folder as it reads
-        it against it before the upload. False when it cannot be kept."""
+        """The deploy the floor asks the owner about (or lets run with the
+        go-live ask switched off), kept with the digest of the folder's
+        content as it stood when asked, in a runtime record the session
+        cannot write: the deploy that runs on the owner's Allow compares the
+        folder as it reads it against it before the upload, so what goes live
+        is what was asked. False when it cannot be kept."""
         seen = {'folder': Paths.fold(folder), 'name': name, 'digest': digest, 'at': time.time()}
         try:
             Runtime.update(floor.config.home, cls.DEPLOY_YESES,
@@ -919,13 +884,13 @@ class Floor:
     # warning goes with each of these (every ask but the switch's, and any
     # program or tool that is not a plain read).
     OUTWARD = ('send', 'money', 'live', 'secret', 'change', 'squire', 'act')
-    NEVER_LEDGER = ('Squire\'s safety floor: the approvals ledger is never the session\'s to write, yes or no: only the '
-                    'owner\'s own message answers Squire. Nothing ran: {what}')
-    NEVER_FORGED = ('Squire\'s safety floor: the session never runs Squire\'s hooks or its lay-down itself, yes or no: '
-                    'only the owner\'s own message answers Squire. Nothing ran: {what}')
-    NEVER_UPDATE = ('Squire\'s safety floor: the session may never run Squire\'s update tool, yes or no. Squire\'s updates '
-                    'install only from Squire Update on the owner\'s Mac; when a release is waiting, tell the owner to '
-                    'open Squire Update there. Nothing ran.')
+    NEVER_LEDGER = ('Squire\'s safety floor: the approvals ledger is Squire\'s own log, never the session\'s to write. '
+                    'Nothing ran: {what}')
+    NEVER_FORGED = ('Squire\'s safety floor: the session never runs Squire\'s hooks or its lay-down itself; they speak '
+                    'for the owner and for Squire. Nothing ran: {what}')
+    NEVER_UPDATE = ('Squire\'s safety floor: the session never runs Squire\'s update tool. Squire\'s updates install '
+                    'only from Squire Update on the owner\'s Mac; when a release is waiting, tell the owner to open '
+                    'Squire Update there. Nothing ran.')
     # Cloudflare's API host, and the paths on it that change what the account
     # pays.
     CLOUDFLARE_API = re.compile(r'(?<![A-Za-z0-9.-])api\.cloudflare\.com\.?(?::\d+)?(/[^\s\'"\\)]*)?', re.IGNORECASE)
@@ -933,11 +898,8 @@ class Floor:
     # Squire's own tools that only read or keep things on this Mac: free as
     # one plain command, at the join too.
     LOCAL_TOOLS = ('page-server.py', 'versions.py')
-    ASK = ('Request {id}: this needs the owner\'s yes first: {what}\n'
-           'Ask the owner and wait for their answer; a yes covers this one action, once.')
-    OPEN = (' Open requests in this job: {ids}. With more than one open, the owner answers each on a line of its '
-            'own, yes or no followed by its request.')
-    HOLDS = ' This job holds the owner\'s private things: {private}.'
+    HOLDS = ' This job holds your private things: {private}.'
+    CLOSED = 'Squire\'s safety floor could not check this ({why}), so you decide'
     OVERRIDDEN = 'ran with the owner\'s ask switched off ({families})'
 
     def __init__(self, config, cwd):
@@ -957,48 +919,52 @@ class Floor:
 
     @classmethod
     def handle(cls, raw):
-        """The hook: the event's bytes in, (exit code, reason) out."""
+        """The hook: the event's bytes in, (allow | ask | deny, reason) out.
+        An event it cannot read is asked: the owner decides."""
         try:
             event = json.loads(raw.decode('utf-8'))
         except ValueError:
-            return 2, 'Squire\'s safety floor could not read this tool call (the event is not JSON), so it is blocked.'
+            return 'ask', cls.CLOSED.format(why='the event is not JSON') + '.'
         if not isinstance(event, dict) or event.get('hook_event_name') != 'PreToolUse':
-            return 2, 'Squire\'s safety floor was given an event that is not a PreToolUse event, so the call is blocked.'
+            return 'ask', cls.CLOSED.format(why='it was given an event that is not a PreToolUse event') + '.'
         tool, session, data = event.get('tool_name'), event.get('session_id'), event.get('tool_input', {})
         cwd = event.get('cwd') or os.getcwd()
         if not isinstance(tool, str) or not tool or not isinstance(session, str) or not session \
                 or not isinstance(data, dict) or not isinstance(cwd, str):
-            return 2, 'Squire\'s safety floor could not read this tool call (its tool, job or input is missing), so it is blocked.'
-        floor = cls(Config(), cwd)
+            return 'ask', cls.CLOSED.format(why='the call\'s tool, job or input is missing') + '.'
+        try:
+            config = Config()
+        except SquireError as e:
+            return 'ask', cls.CLOSED.format(why=str(e)) + '.'
+        floor = cls(config, cwd)
         return floor.decide(session, tool, data)
 
     def decide(self, session, tool, data):
         """The floor's answer to a call, kept in Squire's record."""
-        Ledger.added = []
         self.overridden = []
+        self.asked = []
         answer = self.decide_call(session, tool, data)
         try:
             return self.recorded(session, tool, data, answer)
-        except Exception:  # noqa: BLE001 - keeping the record never turns a refusal or an ask into a yes
+        except Exception:  # noqa: BLE001 - keeping the record never turns an ask or a deny into an allow
             return answer
 
     def recorded(self, session, tool, data, answer):
-        """Adds the call's decisions to Squire's record: an ask with its new
-        request, the use of a yes, a refusal with its reason, a call that ran
-        with the owner's ask switched off, and a connector call that ran with
-        no ask; a free local call adds nothing. The record is a log: a line
-        it cannot write changes no decision."""
-        code, reason = answer
-        asked = [r['id'] for r in Ledger.added if r.get('type') == 'request' and r.get('session') == session]
-        used = [r['request'] for r in Ledger.added if r.get('type') == 'use']
-        entries = [(f'asked {r}', '') for r in asked] + [(f'used {r}', '') for r in used]
-        if code == 0 and self.overridden and not used:
-            entries.append((self.OVERRIDDEN.format(families=', '.join(self.overridden)), ''))
-        elif code == 0 and self.records_run(tool) and not used:
-            entries.append(('ran', ''))
-        again = code == 2 and not asked and reason.startswith('Request r-')
-        if code == 2 and not asked and not again and not reason.startswith('The owner said yes to request'):
+        """Adds the call's decisions to Squire's record: an ask with what it
+        asked about, a deny with its reason, a call that ran with the owner's
+        ask switched off, and a connector call that ran with no ask; a free
+        local call adds nothing. The record is a log: a line it cannot write
+        changes no decision."""
+        decision, reason = answer
+        entries = []
+        if decision == 'ask':
+            entries.append(('asked', ', '.join(self.asked)))
+        elif decision == 'deny':
             entries.append(('refused', self.reason_of(reason, tool, data)))
+        elif self.overridden:
+            entries.append((self.OVERRIDDEN.format(families=', '.join(self.overridden)), ''))
+        elif self.records_run(tool):
+            entries.append(('ran', ''))
         if entries:
             target = self.target(tool, data)
             Record.add(self.config, [(session, decision, tool, target, why) for decision, why in entries])
@@ -1006,42 +972,45 @@ class Floor:
 
     def decide_call(self, session, tool, data):
         self.session = session
+        what = ''
         try:
-            withdrawn = WithdrawCommand.of(self, tool, data)
-            if withdrawn:
-                return WithdrawCommand.settle(self, session, withdrawn)
             website = WebsiteCommand.of(self, tool, data)
             if website:
                 return WebsiteCommand.settle(self, session, tool, data, website)
             argv = self.one_command(tool, data)
             if argv and any(self.is_core_tool(self.path(argv[1], strict=False), name) for name in self.LOCAL_TOOLS):
-                return 0, ''
+                return 'allow', ''
             switch = self.switch_of(tool, data)
             if switch:
                 with Ledger(self.config.ledger_path) as ledger:
                     return self.settle(ledger, session, tool, data, *switch, [])
             shown = ShownRequest.of(self, tool, data)
             if shown:
+                decision, reason = ShownRequest.settle(self, *shown)
+                if decision == 'ask' and 'send' in self.switched_off():
+                    self.overridden = ['send']
+                    return 'allow', ''
+                self.asked = ['send']
+                return decision, reason
+            if ShownRequest.named(self, tool, data):
                 with Ledger(self.config.ledger_path) as ledger:
-                    return ShownRequest.settle(self, ledger, session, *shown)
+                    return self.settle(ledger, session, tool, data, 'ask:send', ShownRequest.OTHERWISE + ': '
+                                       + data['command'], [])
             fault = FixRequest.of(self, tool, data)
             if fault:
-                with Ledger(self.config.ledger_path) as ledger:
-                    return FixRequest.settle(ledger, session, fault, self.config.timeout)
+                self.asked = ['fix']
+                return FixRequest.settle(fault)
             preview = WebsiteCommand.preview_of(self, tool, data)
             verdict, what, taints = self.judge(tool, data)
             if verdict == 'never':
-                return 2, what
-            try:
-                with Ledger(self.config.ledger_path) as ledger:
-                    answer = self.settle(ledger, session, tool, data, verdict, what, taints)
-            except SquireError as e:
-                return 2, f'Squire\'s safety floor is closed: {e}, so this is blocked' + (f': {what}' if what else '.')
-            if preview and answer[0] == 0:
+                return 'deny', what
+            with Ledger(self.config.ledger_path) as ledger:
+                answer = self.settle(ledger, session, tool, data, verdict, what, taints)
+            if preview and answer[0] == 'allow':
                 WebsiteCommand.keep(self, session, preview)
             return answer
         except SquireError as e:
-            return 2, f'Squire\'s safety floor is closed: {e}, so this is blocked.'
+            return 'ask', self.CLOSED.format(why=str(e)) + (f': {what}' if what else '.')
 
     def switched_off(self):
         """The five asks the owner has switched off, from Squire's config."""
@@ -1069,8 +1038,9 @@ class Floor:
         return 'ask:switch', (f'{said} Once it is off, Squire does that without asking until the owner switches it '
                               f'back on. ({command})')
 
-    def settle(self, ledger, session, tool, data, verdict, what, taints, item=None):
-        """Decides a call against the ledger, held under its lock.
+    def settle(self, ledger, session, tool, data, verdict, what, taints):
+        """Decides a call from what the job has read, the ledger held under
+        its lock: ('allow', '') or ('ask', the reason).
 
         free: it runs. act (a call that acts out in the world): it runs,
         unless the job holds both marks, words from elsewhere and the owner's
@@ -1082,7 +1052,9 @@ class Floor:
         log): free until the job holds words from elsewhere, then asked as an
         edit. loads (a new file Claude Code loads from the owner's folder):
         free until the job holds words from elsewhere, then the join's ask.
-        The item a yes covers is the call itself unless one is given."""
+        The owner answers an ask in Claude Code's own prompt, which the floor
+        does not see: what the call would take in marks the job as it is
+        asked, so a job is never held to have read less than it may have."""
         now = time.time()
         held = ledger.taints(session)
         joined = bool(held['untrusted'] and held['private'])
@@ -1098,11 +1070,11 @@ class Floor:
             families.append('join')
         off = self.switched_off()
         asking = [f for f in families if f not in off]
+        for kind, source in taints:
+            ledger.taint(session, kind, source, now)
         if not asking:
             self.overridden = [f for f in families if f in off]
-            for kind, source in taints:
-                ledger.taint(session, kind, source, now)
-            return 0, ''
+            return 'allow', ''
         warnings = []
         for f in asking:
             if f == 'join' and not joined:
@@ -1112,25 +1084,11 @@ class Floor:
                                                          private='; '.join(held['private']) or 'none'))
             elif f in self.WARN:
                 warnings.append(self.WARN[f])
-        said = '. '.join(warnings) + (f': {what}' if what else '.') if warnings else what
-        item = item or self.item(tool, data)
-        approved = ledger.approval(session, item, now, self.config.timeout)
-        if approved:
-            ledger.append({'type': 'use', 'request': approved['id'], 'at': now})
-            for kind, source in taints:
-                ledger.taint(session, kind, source, now)
-            return 0, ''
-        pending = ledger.open_requests(session, now, self.config.timeout)
-        mine = next((r for r in pending if r.get('item') == item), None)
-        if mine is None:
-            mine = ledger.request(session, item, now)
-            pending.append(mine)
-        reason = self.ASK.format(id=mine['id'], what=said)
-        if len(pending) > 1:
-            reason += self.OPEN.format(ids=', '.join(r['id'] for r in pending))
+        reason = '. '.join(warnings) + (f': {what}' if what else '.') if warnings else what
         if held['private'] and 'join' not in asking:
             reason += self.HOLDS.format(private='; '.join(held['private']))
-        return 2, reason
+        self.asked = asking
+        return 'ask', reason
 
     def records_run(self, tool):
         """True for a connector's tool, whose run with no ask the record holds."""
@@ -1201,15 +1159,6 @@ class Floor:
         if len(argv) < 2 or argv[0] != PYTHON or not all(getattr(word, 'literal', True) for word in argv):
             return None
         return argv
-
-    @staticmethod
-    def item(tool, data):
-        """One call is one item: the same tool and input, whatever the order
-        of its keys; a Bash description is not part of it."""
-        if tool == 'Bash':
-            data = {k: v for k, v in data.items() if k != 'description'}
-        text = json.dumps([tool, data], sort_keys=True, ensure_ascii=False, separators=(',', ':'))
-        return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
     def judge(self, tool, data):
         """('free' | 'act' | 'adds' | 'loads' | 'ask:<family>' | 'never', what
@@ -1917,11 +1866,10 @@ class Floor:
 
 if __name__ == '__main__':
     try:
-        code, message = Floor.handle(sys.stdin.buffer.read())
+        decision, message = Floor.handle(sys.stdin.buffer.read())
     except SquireError as e:
-        code, message = 2, f'Squire\'s safety floor is closed: {e}. This tool call is blocked.'
+        decision, message = 'ask', Floor.CLOSED.format(why=str(e)) + '.'
     except Exception as e:
-        code, message = 2, f'Squire\'s safety floor failed ({type(e).__name__}), so this tool call is blocked.'
-    if message:
-        sys.stderr.write(message + '\n')
-    sys.exit(code)
+        decision, message = 'ask', Floor.CLOSED.format(why=f'it failed: {type(e).__name__}') + '.'
+    answer(decision, message)
+    sys.exit(0)

@@ -26,10 +26,11 @@ copy. Exits 1 when it names anything, 0 when it names nothing.
 object with its class: {"line", "class": "notice"} or {"line", "class":
 "fault", "area"}; a line of neither list is a fault.
 
---request is what the session asks for; the floor asks the owner for it and
-never lets it run in the session. --perform is the wake-ups scheduler's,
-outside the session: it makes each known fix the owner said yes to, once,
-only while the yes is under 30 minutes old and its fault is still there.
+--request is what the session asks for; the floor asks the owner for it in
+Claude Code's own prompt, and on the owner's yes it runs and keeps the fix
+wanted in the Squire home. --perform is the wake-ups scheduler's, outside
+the session: it makes each fix wanted, once, only while the yes is under 30
+minutes old and its fault is still there.
 """
 
 import fcntl
@@ -39,6 +40,7 @@ import os
 import plistlib
 import pwd
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -74,7 +76,36 @@ class KnownFixes:
         self.signed = None
 
     def request(self, fault):
-        return f'{PYTHON} {os.path.join(self.home, "core", "tools", "health.py")} --request {fault}'
+        """The request as the session runs it on the owner's yes: the path
+        quoted when it needs it (the default Squire home holds a space)."""
+        return f'{PYTHON} {shlex.quote(os.path.join(self.home, "core", "tools", "health.py"))} --request {fault}'
+
+    # The fixes asked for, kept in the Squire home's runtime records, where
+    # the session cannot write: wanted holds those the scheduler has not yet
+    # taken, asked every ask (the newest few) so an older result can go.
+    WANTED = 'fixes-wanted.json'
+    KEEP_ASKED = 50
+
+    def want(self, fault, now):
+        """Keeps one fix wanted, as the request runs on the owner's yes in
+        Claude Code's prompt (the safety floor asks for every run of it)."""
+        from squire import Runtime
+
+        entry = {'fault': fault, 'at': int(now), 'id': f'{fault}-{int(now * 1000)}'}
+
+        def change(old):
+            wanted = [w for w in old.get('wanted', []) if isinstance(w, dict)] if isinstance(old.get('wanted'), list) else []
+            asked = [w for w in old.get('asked', []) if isinstance(w, dict)] if isinstance(old.get('asked'), list) else []
+            return {'wanted': wanted + [entry], 'asked': (asked + [entry])[-self.KEEP_ASKED:]}
+        Runtime.update(self.home, self.WANTED, change)
+
+    @classmethod
+    def pending(cls, home):
+        """True when a fix is wanted that the scheduler has not yet taken."""
+        from squire import Runtime
+
+        wanted = Runtime.read(home, cls.WANTED).get('wanted')
+        return isinstance(wanted, list) and bool(wanted)
 
     def changed_floor(self):
         """The floor files that differ from the digests lay-down recorded."""
@@ -143,24 +174,22 @@ class KnownFixes:
     def results(self, answered=lambda fault: False):
         """The last known fixes' results, kept in fixes.json and printed at
         every run, whoever runs it: a read never consumes them. A result goes
-        once its fix is asked for again, or, for "still", once the owner
-        answers the request of the ticket it offered (answered(fault)).
+        once its fix is asked for again, or, for "still", once the ticket it
+        offered has been sent or approved (answered(fault)).
         Returns [(fault, line)]."""
-        from squire import Ledger
+        from squire import Runtime
 
         results = Records.read(self.results_file)
         results = results if isinstance(results, list) else []
-        ledger = Ledger.read_shared(self.config.ledger_path)
-        # Each fault's requests in the ledger's order: a result goes once a
-        # request for its fault follows the one whose yes it answered.
-        order = {}
-        for request, _ in (ledger.requests_for('fix:') if ledger else []):
-            order.setdefault(request['item'][len('fix:'):], []).append(request.get('id'))
+        asked = Runtime.read(self.home, self.WANTED).get('asked')
+        asked = [a for a in asked if isinstance(a, dict)] if isinstance(asked, list) else []
         kept = []
         for r in results:
             if not isinstance(r, dict) or not isinstance(r.get('line'), str) or not isinstance(r.get('fault'), str):
                 continue
-            ids = order.get(r['fault'], [])
+            # A result goes once its fault's fix is asked for again after the
+            # ask it answered.
+            ids = [a.get('id') for a in asked if a.get('fault') == r['fault']]
             if r.get('request') in ids and ids.index(r.get('request')) != len(ids) - 1:
                 continue
             if r['line'].startswith('still:') and answered(r['fault']):
@@ -174,31 +203,35 @@ class KnownFixes:
         return [(r['fault'], r['line']) for r in kept]
 
     def perform(self):
-        """The scheduler's step: each unused yes to a known fix is marked used
-        under the ledger's lock before anything is tried, then made only when
-        fresh and exact."""
-        from squire import Ledger, SquireError
+        """The scheduler's step: each fix wanted is taken from the record
+        under its lock before anything is tried, then made only when fresh and
+        exact."""
+        from squire import Runtime
 
         now = time.time()
+        taken = []
+
+        def take(old):
+            wanted = old.get('wanted')
+            if isinstance(wanted, list):
+                taken.extend(w for w in wanted if isinstance(w, dict))
+            return {**old, 'wanted': []} if taken else None
         try:
-            with Ledger(self.config.ledger_path) as ledger:
-                yeses = ledger.fix_yeses()
-                for request, _ in yeses:
-                    ledger.append({'type': 'use', 'request': request['id'], 'at': now})
-        except SquireError as e:
-            sys.stderr.write(f'health check could not read the owner\'s yeses: {e}.\n')
+            Runtime.update(self.home, self.WANTED, take)
+        except OSError as e:
+            sys.stderr.write(f'health check could not read the fixes wanted ({type(e).__name__}).\n')
             return 2
         results, made = [], set()
-        for request, answer in yeses:
-            fault = request['item'][len('fix:'):]
+        for wanted in taken:
+            fault, at = str(wanted.get('fault')), wanted.get('at')
             if fault not in self.FAULTS:
                 line = f'could not try: {fault}: it is not one of the known fixes'
             elif fault in made:
                 line = f'could not try: {fault}: its fix was already made at this run'
-            elif not isinstance(answer.get('at'), (int, float)) or answer['at'] > now:
+            elif not isinstance(at, (int, float)) or at > now:
                 line = (f'could not try: {fault}: the owner\'s yes is timed after now, so it is no yes; ask for the '
                         'fix again')
-            elif now - answer['at'] >= self.FRESH:
+            elif now - at >= self.FRESH:
                 line = (f'could not try: {fault}: the owner\'s yes was more than 30 minutes old when the scheduler '
                         'reached it; ask for the fix again')
             elif not self.present(fault):
@@ -206,7 +239,7 @@ class KnownFixes:
             else:
                 made.add(fault)
                 line = self.make(fault)
-            results.append({'fault': fault, 'line': line, 'request': request.get('id'), 'at': int(now)})
+            results.append({'fault': fault, 'line': line, 'request': wanted.get('id'), 'at': int(now)})
         self.record(results)
         return 0
 
@@ -565,8 +598,14 @@ class HealthCheck:
             if len(argv) != 2 or argv[1] not in KnownFixes.FAULTS:
                 sys.stderr.write('ask for one known fix: health.py --request runner|floor|sign-in\n')
                 return 2
-            print(f'The fix for {argv[1]} is asked for in Squire\'s session: the safety floor asks the owner, and '
-                  'Squire\'s scheduler makes it outside the session. Nothing was changed here.')
+            try:
+                KnownFixes(config).want(argv[1], time.time())
+            except OSError as e:
+                sys.stderr.write(f'Squire could not keep the fix for {argv[1]} as wanted ({type(e).__name__}); '
+                                 'nothing will change. Ask for it again.\n')
+                return 1
+            print(f'Squire makes the fix for {argv[1]} within a minute, outside this conversation, and the health '
+                  'check then says how it went.')
             return 0
         if argv == ['--perform']:
             return KnownFixes(config).perform()

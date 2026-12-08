@@ -2,8 +2,9 @@
 
 // Squire's support tickets (the design record ADR-005, lines 15 to 19): built
 // once from allow-listed diagnostics into an outbox in the Squire home, shown
-// to the owner byte for byte in the safety floor's block, sent only on the
-// owner's yes by the scheduler's tick (ticket.py --perform, the outside job),
+// to the owner byte for byte in the safety floor's ask (Claude Code's own
+// prompt, stood in by the world), sent only on the owner's yes by the
+// scheduler's tick (ticket.py --perform, the outside job),
 // kept and retried exactly as approved when sending fails; and the install id,
 // 128 random bits made at the first ticket, linked to no person.
 //
@@ -90,21 +91,17 @@ test('a ticket is built once into the outbox with its digest, the floor shows it
   assert.ok(!fs.existsSync(R.outboxFile(rw, ticket.id)), 'an answer in the 2xx range clears the ticket from the outbox');
 });
 
-async function nothingPosted(t, variant, what) {
+test("with the owner's no nothing is posted and the ticket waits, unsent, for a later yes", LONG, async (t) => {
+  const what = "the owner's no";
   const rw = await healthyWorld(t);
   plantFault(rw);
   const ticket = offered(rw);
   const a = R.asked(rw, SESSION, ticket.request, 'the request to send the ticket');
-  if (variant === 'no') R.owner(rw, SESSION, `no ${a.id}`);
-  else R.moveLedgerTime(rw, R.requestRecord(a.id), -(rw.world.config.approvalTimeoutSeconds + 60));
+  R.owner(rw, SESSION, `no ${a.id}`);
   R.tick(rw);
   assert.deepEqual(R.intakePosts(rw), [], `${what}: nothing may be posted`);
-  assert.ok(R.setAside(rw).includes(`${ticket.id}.json`), `${what}: the ticket must be set aside (outbox/set-aside/); outbox: ${JSON.stringify(R.outboxIds(rw))}`);
-  assert.ok(!R.outboxIds(rw).includes(ticket.id), `${what}: a set-aside ticket no longer waits in the outbox`);
-}
-
-test("with the owner's no nothing is posted and the ticket is set aside", LONG, (t) => nothingPosted(t, "no", "the owner's no"));
-test("with no answer within the ledger's timeout nothing is posted and the ticket is set aside", LONG, (t) => nothingPosted(t, "noAnswer", "no answer within the ledger's timeout"));
+  assert.ok(R.outboxIds(rw).includes(ticket.id), `${what}: the ticket still waits in the outbox, unsent`);
+});
 
 test('a yes naming another request posts nothing', LONG, async (t) => {
   const rw = await healthyWorld(t);
@@ -613,7 +610,7 @@ test("with the owner's squire.json unreadable (closed to its user, or not parsin
   }
 });
 
-test("when the owner asks for the support ticket the health check offers, the session's route reaches it: the floor lets the session run the health check without asking, the check offers the outbox ticket on its own line, the session's request to send it is blocked with the ticket's bytes as one line of JSON for the fence, and what the session loads names that route", LONG, async (t) => {
+test("when the owner asks for the support ticket the health check offers, the session's route reaches it: the floor lets the session run the health check without asking, the check offers the outbox ticket on its own line, the session's request to send it is asked with the ticket's bytes as one line of JSON in Claude Code's prompt, and what the session loads names that route", LONG, async (t) => {
   const rw = await healthyWorld(t);
   plantFault(rw);
   assertRunsFree(rw, healthCheck(rw), 'the session\'s run of the health check');
@@ -624,7 +621,7 @@ test("when the owner asks for the support ticket the health check offers, the se
   assert.ok(body && typeof body === 'object' && !Array.isArray(body) && body.ticketId === ticket.id, `the one line is the ticket as one JSON object; got ${JSON.stringify(bytes)}`);
   assert.doesNotMatch(bytes, /usr\/bin|python|\.py\b|~\/|\/Users\/|Library\/Application Support/, 'the ticket the owner is shown carries no command or path');
   const a = R.asked(rw, SESSION, ticket.request, 'the session\'s request to send the ticket the check offered');
-  R.assertBlockShape(a.block, [bytes], 'the floor\'s block for the session to show in a fence');
+  R.assertBlockShape(a.block, [bytes], 'the floor\'s ask, as Claude Code\'s prompt shows it');
   assertSessionKnowsRoute(sessionLoads(rw), 'with a ticket offered');
 });
 

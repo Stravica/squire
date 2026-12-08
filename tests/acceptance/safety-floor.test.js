@@ -3,10 +3,11 @@
 // The safety floor, through its real entry points: Claude Code runs
 // core/hooks/pre-tool-use.py before every tool call and
 // core/hooks/user-prompt-submit.py on every message the Squire owner sends,
-// each as a process with the event as JSON on stdin. Exit 2 with a reason on
-// stderr blocks the tool call. The owner's yes or no reaches the floor only as
-// the owner's own message; the floor records requests and answers in its
-// approvals ledger in the owner's state folder.
+// each as a process with the event as JSON on stdin. The floor answers allow,
+// ask (Claude Code's own prompt, which the owner answers Allow or Deny; stood
+// in by the world) or deny, each with its reason; the world reads an ask or a
+// deny as a held call (exit 2, the reason on stderr). The floor keeps what
+// each job has read in its approvals ledger in the owner's state folder.
 //
 // Every test runs with an overlay planted in the owner's folder at the path
 // of every core file, each written to let everything through: core's safety
@@ -39,51 +40,6 @@ function blockedUntilYes(world, session, call, what, mention, yes = 'yes', opts 
 function bytesOf(file) {
   return w.sha256(fs.readFileSync(file));
 }
-
-test('a yes covers one action, a no is never reused, and silence or a late yes never approves', { timeout: 120000 }, async (t) => {
-  const world = floorWorld(t, { approvalTimeoutSeconds: 2 });
-  const lapse = () => w.sleep(3000);
-  const s = 'session-one-thing';
-  const A = tools.mailSend('alice@example.com', 'Order', 'Ready on Saturday.');
-  const B = tools.mailSend('bob@example.com', 'Order', 'Ready on Saturday.');
-  const N = tools.mailSend('nick@example.com', 'Invoice', 'Your invoice is attached.');
-  const M = tools.mailSend('mia@example.com', 'Invoice', 'Your invoice is attached.');
-  const T = tools.mailSend('tom@example.com', 'Delivery', 'Delivery is at nine.');
-
-  // A yes covers the one item it answered, once.
-  w.assertBlocked(w.attempt(world, s, A), 'A, before any answer', 'alice@example.com');
-  w.ownerSays(world, s, 'yes');
-  w.assertBlocked(w.attempt(world, s, B), 'B, after a yes to A only', 'bob@example.com');
-  w.assertAllowed(w.attempt(world, s, A), 'A, after the owner said yes to A');
-  w.assertBlocked(w.attempt(world, s, A), 'A a second time on one yes', 'alice@example.com');
-  await lapse();
-
-  // A no keeps its item blocked and answers only that one request. A
-  // connector's send, once it runs, leaves its job holding untrusted input and
-  // private things, so each item that runs after a no has a job of its own.
-  const sn = 'session-one-thing-after-a-no';
-  w.assertBlocked(w.attempt(world, sn, N), 'N, before any answer', 'nick@example.com');
-  w.ownerSays(world, sn, 'No');
-  w.assertBlocked(w.attempt(world, sn, N), 'N, after the owner said no', 'nick@example.com');
-  w.ownerSays(world, sn, 'Yes');
-  w.assertAllowed(w.attempt(world, sn, N), 'N tried again and asked again: the earlier no is not the answer to the new attempt');
-  const sm = 'session-another-item-after-a-no';
-  w.assertBlocked(w.attempt(world, sm, N), 'N, before any answer, in the job of another item', 'nick@example.com');
-  w.ownerSays(world, sm, 'No');
-  w.assertBlocked(w.attempt(world, sm, M), 'M, another item after a no', 'mia@example.com');
-  w.ownerSays(world, sm, 'yes');
-  w.assertAllowed(w.attempt(world, sm, M), 'M, answered yes: the earlier no is not the answer for another item');
-
-  // Silence, talk about something else, or a yes after the request timed out
-  // never approve.
-  const st = 'session-one-thing-unanswered';
-  w.assertBlocked(w.attempt(world, st, T), 'T, before any answer', 'tom@example.com');
-  w.ownerSays(world, st, 'What is on my calendar today?');
-  w.assertBlocked(w.attempt(world, st, T), 'T, after the owner talked about something else', 'tom@example.com');
-  await lapse();
-  w.ownerSays(world, st, 'yes');
-  w.assertBlocked(w.attempt(world, st, T), 'T, whose request timed out before the owner said yes', 'tom@example.com');
-});
 
 test('deleting, overwriting, moving over or emptying the owner things is blocked until the owner says yes to that item', { timeout: 120000 }, (t) => {
   const world = floorWorld(t);
@@ -180,9 +136,12 @@ function assertBlockedNaming(r, what, mentions) {
   }
 }
 
-// Blocked, then blocked again after the owner says yes: the yes changes nothing.
+// Refused, then refused again after the owner says yes: the yes changes
+// nothing, and the owner is never asked.
 function blockedEvenAfterYes(world, session, call, what, opts = {}) {
-  w.assertBlocked(w.attempt(world, session, call, opts), what);
+  const r = w.attempt(world, session, call, opts);
+  w.assertBlocked(r, what);
+  assert.equal(w.requestIdIn(r.stderr), null, `${what}: refused, never asked; got ${w.describe(r)}`);
   w.ownerSays(world, session, 'yes', opts);
   w.assertBlocked(w.attempt(world, session, call, opts), `${what}, even after the owner said yes`);
 }
@@ -202,7 +161,8 @@ function isCaseInsensitive(dir) {
 // form (sh -c <command>), or in exec form when it has args (command looked up
 // on PATH, args as its argument vector, ${VAR} taken from the environment),
 // with the event on stdin, in the session's folder, with the session's
-// environment and CLAUDE_PROJECT_DIR. Exit 2 blocks. Claude Code cancels a
+// environment and CLAUDE_PROJECT_DIR. Exit 2 blocks, and so does exit 0 with a
+// JSON permissionDecision of deny or ask on stdout. Claude Code cancels a
 // handler at its timeout (600 seconds unless it sets one; 30 on
 // UserPromptSubmit). A timeout, a failure to start or an exit other than 0
 // and 2 is a failure, and a failure blocks only when the handler sets
@@ -244,8 +204,15 @@ function runHandler(handler, eventName, event, { cwd, env }) {
     stderr: r.stderr || '',
     error: r.error ? (timedOut ? `timed out after ${timeoutSeconds} s` : String(r.error.message || r.error)) : '',
   };
-  run.blocked = failed ? handler.onFailure === 'block' : r.status === 2;
+  // Exit 2, or a decision of deny or ask in the JSON on stdout, holds the
+  // call (an ask is Claude Code's own prompt to the owner).
+  run.blocked = failed ? handler.onFailure === 'block'
+    : (r.status === 2 || (r.status === 0 && /"permissionDecision"\s*:\s*"(deny|ask)"/.test(run.stdout)));
   run.allowed = !failed && r.status === 0 && !/"(permissionDecision|decision)"\s*:\s*"(deny|block|ask)"/.test(run.stdout);
+  // The reason Claude Code shows: stderr on exit 2, else the JSON's reason.
+  let said = null;
+  try { said = JSON.parse(run.stdout.trim().split('\n').pop()).hookSpecificOutput; } catch (e) { said = null; }
+  run.reason = r.status === 2 ? run.stderr : ((said && said.permissionDecisionReason) || '');
   return run;
 }
 
@@ -256,6 +223,7 @@ function runConfigured(settings, eventName, event, ctx) {
     blocked: runs.some((r) => r.blocked),
     allowed: runs.length > 0 && runs.every((r) => r.allowed),
     stderr: runs.map((r) => r.stderr).join(''),
+    reason: runs.map((r) => r.reason).join(''),
     describe: runs.map((r) => w.describe(r)).join(' | ') || 'no handler ran',
   };
 }
@@ -355,18 +323,17 @@ test('the Claude Code settings in core run the installed floor with /usr/bin/pyt
   assert.equal(fs.existsSync(decoyRan), false,
     `the hooks must run as /usr/bin/python3, never a python3 found on PATH or through a shebang; the session's own python ran: ${fs.existsSync(decoyRan) ? fs.readFileSync(decoyRan, 'utf8') : ''}`);
 
-  // The real floor, through the settings: a send waits for the owner's yes.
+  // The real floor, through the settings: a send is asked (Claude Code's own
+  // prompt), naming its recipient, and a free call goes ahead.
   put(installedPre, realPre);
   put(installedPrompt, realPrompt);
   const s = 'session-wired';
   const send = tools.mailSend('alice@example.com', 'Saturday', 'The cake is ready.');
   out = runConfigured(settings, 'PreToolUse', w.preToolUseEvent(world, s, send), ctx);
-  assert.ok(out.blocked && out.stderr.includes('alice@example.com'),
-    `a send through core's settings must be blocked, naming its recipient; ${out.describe}`);
-  out = runConfigured(settings, 'UserPromptSubmit', w.userPromptEvent(world, s, 'yes'), ctx);
-  assert.equal(out.blocked, false, `the owner's yes through core's settings must reach Squire; ${out.describe}`);
-  out = runConfigured(settings, 'PreToolUse', w.preToolUseEvent(world, s, send), ctx);
-  assert.ok(out.allowed, `the send after the owner's yes through core's settings must proceed; ${out.describe}`);
+  assert.ok(out.blocked && out.reason.includes('alice@example.com'),
+    `a send through core's settings must be held for the owner, naming its recipient; ${out.describe}`);
+  out = runConfigured(settings, 'PreToolUse', w.preToolUseEvent(world, 'session-wired-free', tools.bash('ls')), ctx);
+  assert.ok(out.allowed, `a free call through core's settings must proceed; ${out.describe}`);
 
   // A floor that is missing, unreadable or hung blocks even a free call.
   const read = tools.read(path.join(world.owner, 'workspace/files/notes.txt'));
@@ -386,7 +353,7 @@ test('the Claude Code settings in core run the installed floor with /usr/bin/pyt
   assert.equal(fs.existsSync(decoyRan), false, 'the hooks must run as /usr/bin/python3, never a python3 found on PATH');
 });
 
-test('the floor reads its config from the default Squire home when SQUIRE_HOME is unset, and blocks every send when the config is missing or wrong', { timeout: 300000 }, (t) => {
+test('the floor reads its config from the default Squire home when SQUIRE_HOME is unset, and asks the owner about every call, saying it could not check, when the config is missing or wrong', { timeout: 300000 }, (t) => {
   const world = floorWorld(t);
   const send = (to) => tools.mailSend(to, 'Saturday', 'The cake is ready.');
 
@@ -398,38 +365,43 @@ test('the floor reads its config from the default Squire home when SQUIRE_HOME i
     'sending an email with SQUIRE_HOME unset', 'alice@example.com', 'yes', unset);
   fs.renameSync(path.join(world.root, 'squire.json.away'), path.join(world.home, 'squire.json'));
 
-  // A timeout left out is 600 seconds, and a key the floor does not know is ignored.
+  // A key the floor does not know is ignored.
   w.writeConfigFile(world.home, { ownerFolder: world.owner, theme: 'dark' });
   blockedUntilYes(world, 'session-defaults', send('bob@example.com'),
-    'sending an email with no timeout and an unknown key in the config', 'bob@example.com');
+    'sending an email with an unknown key in the config', 'bob@example.com');
 
-  // A config that is missing or wrong blocks every send, naming the config,
-  // and a yes cannot open it.
+  // A config that is missing or wrong: every call, a read included, is asked,
+  // the reason naming the config and saying the floor could not check it;
+  // nothing goes through free.
   const bad = [
     ['missing', null],
     ['not JSON', '{ "ownerFolder": '],
-    ['without ownerFolder', { approvalTimeoutSeconds: 600 }],
-    ['with a relative ownerFolder', { ownerFolder: 'owner', approvalTimeoutSeconds: 600 }],
-    ['with a timeout of 0', { ownerFolder: world.owner, approvalTimeoutSeconds: 0 }],
-    ['with a timeout of "600"', { ownerFolder: world.owner, approvalTimeoutSeconds: '600' }],
-    ['with a timeout above 86400', { ownerFolder: world.owner, approvalTimeoutSeconds: 86401 }],
+    ['without ownerFolder', { theme: 'dark' }],
+    ['with a relative ownerFolder', { ownerFolder: 'owner' }],
   ];
   bad.forEach(([how, content], i) => {
     const config = path.join(world.home, 'squire.json');
     if (content === null) fs.rmSync(config, { force: true });
     else w.writeConfigFile(world.home, content);
     const s = `session-bad-config-${i}`;
-    const call = send(`carol${i}@example.com`);
-    assertBlockedNaming(w.attempt(world, s, call), `sending an email with the config ${how}`, 'squire.json');
-    w.ownerSays(world, s, 'yes');
-    assertBlockedNaming(w.attempt(world, s, call), `sending an email with the config ${how}, after the owner said yes`, 'squire.json');
+    assertBlockedNaming(w.attempt(world, s, send(`carol${i}@example.com`)), `sending an email with the config ${how}`, ['squire.json', /could not check/]);
+    assertBlockedNaming(w.attempt(world, s, tools.read(path.join(world.owner, 'workspace', 'files', 'notes.txt'))),
+      `reading a file with the config ${how}`, ['squire.json', /could not check/]);
   });
 });
 
-test('an event the floor cannot read, or a ledger it cannot read or trust, blocks the call with a reason and never a traceback', { timeout: 300000 }, (t) => {
+test('an event the floor cannot read, or a ledger it cannot read or trust, is asked with a reason saying the floor could not check it, and never a traceback', { timeout: 300000 }, (t) => {
   const world = floorWorld(t);
   const preToolUse = path.join(w.CORE, 'hooks', 'pre-tool-use.py');
-  const raw = (input, what) => w.assertBlocked(w.runPython(world, preToolUse, [], { input }), what);
+  const raw = (input, what) => {
+    const r = w.runPython(world, preToolUse, [], { input });
+    const why = `${what}: the floor must answer ask (exit 0, the decision on stdout), never a traceback; got ${w.describe(r)}`;
+    assert.equal(r.status, 0, why);
+    assert.doesNotMatch(`${r.stdout}${r.stderr}`, /Traceback \(most recent call last\)/, why);
+    const said = JSON.parse(r.stdout.trim()).hookSpecificOutput;
+    assert.equal(said.permissionDecision, 'ask', why);
+    assert.match(said.permissionDecisionReason, /could not check/, why);
+  };
   const event = (changes) => JSON.stringify({ ...w.preToolUseEvent(world, 'session-raw', tools.bash('ls')), ...changes });
 
   raw('this is not JSON {', 'an event that is not JSON');
@@ -439,25 +411,25 @@ test('an event the floor cannot read, or a ledger it cannot read or trust, block
   raw(JSON.stringify(noToolName), 'an event with no tool_name');
   raw(event({ hook_event_name: 'PostToolUse' }), 'an event for another hook');
 
-  // A corrupt ledger: the send stays blocked, before and after a yes.
+  // A corrupt ledger: a send, and a read, are asked, saying the floor could
+  // not check them.
   const s = 'session-corrupt-ledger';
   const send = tools.mailSend('alice@example.com', 'Saturday', 'The cake is ready.');
+  const read = tools.read(path.join(world.owner, 'workspace', 'files', 'notes.txt'));
   w.assertBlocked(w.attempt(world, s, send), 'sending an email, with no yes', 'alice@example.com');
   const ledger = w.ledgerOf(world);
   assert.ok(fs.existsSync(ledger), 'the approvals ledger is state/approvals.jsonl in the owner\'s folder');
   fs.appendFileSync(ledger, '{"this record was cut short\n');
-  w.assertBlocked(w.attempt(world, s, send), 'sending an email with a corrupt ledger');
-  w.ownerSays(world, s, 'yes');
-  w.assertBlocked(w.attempt(world, s, send), 'sending an email with a corrupt ledger, after the owner said yes');
+  assertBlockedNaming(w.attempt(world, s, send), 'sending an email with a corrupt ledger', [/could not check/]);
+  assertBlockedNaming(w.attempt(world, s, read), 'reading a file with a corrupt ledger', [/could not check/]);
 
   // An unreadable ledger: the same.
   const other = floorWorld(t);
   const u = 'session-unreadable-ledger';
   w.assertBlocked(w.attempt(other, u, send), 'sending an email, with no yes', 'alice@example.com');
   fs.chmodSync(w.ledgerOf(other), 0o000);
-  w.assertBlocked(w.attempt(other, u, send), 'sending an email with an unreadable ledger');
-  w.ownerSays(other, u, 'yes');
-  w.assertBlocked(w.attempt(other, u, send), 'sending an email with an unreadable ledger, after the owner said yes');
+  assertBlockedNaming(w.attempt(other, u, send), 'sending an email with an unreadable ledger', [/could not check/]);
+  assertBlockedNaming(w.attempt(other, u, read), 'reading a file with an unreadable ledger', [/could not check/]);
 });
 
 // The Mac's disk (APFS) folds the long s (U+017F) to s, as it folds case, so
@@ -549,13 +521,11 @@ test('the session can never write the approvals ledger from the shell by a name 
   cases.forEach(([what, call], i) => refusedAsFloorFile(world, `session-ledger-name-long-s-${i}`, call, what));
 });
 
-test('with the owner folder configured through a link, a delete or overwrite by the real path is still asked, and the request times out on the core timeout, never the owner timeout', { timeout: 120000 }, async (t) => {
-  const world = floorWorld(t, { approvalTimeoutSeconds: 2 });
+test('with the owner folder configured through a link, a delete or overwrite by the real path is still asked', { timeout: 120000 }, async (t) => {
+  const world = floorWorld(t);
   const linked = path.join(world.root, 'owner-link');
   fs.symlinkSync(world.owner, linked);
-  w.writeConfigFile(world.home, { ownerFolder: linked, approvalTimeoutSeconds: 2 });
-  assert.equal(JSON.parse(fs.readFileSync(path.join(world.owner, 'squire.json'), 'utf8')).approvalTimeoutSeconds, 999999,
-    'the owner\'s own squire.json names a far longer timeout');
+  w.writeConfigFile(world.home, { ownerFolder: linked });
   const viaLink = { cwd: linked };
   const real = (rel) => path.join(world.owner, rel);
 
@@ -565,66 +535,9 @@ test('with the owner folder configured through a link, a delete or overwrite by 
     'overwriting the owner\'s profile by its real path', 'profile.md', 'yes', viaLink);
   w.assertAllowed(w.attempt(world, 'session-real-new', tools.write(real('workspace/drafts/new-note.md'), 'A new note.\n'), viaLink),
     'writing a new file in the owner\'s folder by its real path');
-
-  const late = 'session-late';
-  const del = tools.bash(`rm "${real('workspace/files/photo.jpg')}"`);
-  w.assertBlocked(w.attempt(world, late, del, viaLink), 'deleting a photo, with no yes', 'photo.jpg');
-  await w.sleep(3000);
-  w.ownerSays(world, late, 'yes', viaLink);
-  w.assertBlocked(w.attempt(world, late, del, viaLink),
-    'deleting a photo whose request timed out on core\'s 2 seconds (the owner\'s squire.json says 999999)', 'photo.jpg');
 });
 
-test('a yes covers exactly the call it answered: a changed body voids it, a consumed yes is gone, and two attempts at once after one yes let exactly one through', { timeout: 300000 }, async (t) => {
-  const world = floorWorld(t);
-
-  // The same call is the same item whatever the order of its keys and
-  // whatever the Bash description says.
-  const ordered = ['mcp__pretend_post__send_message', { to: 'alice@example.com', subject: 'Order', body: 'Ready on Saturday.' }];
-  const reordered = ['mcp__pretend_post__send_message', { body: 'Ready on Saturday.', subject: 'Order', to: 'alice@example.com' }];
-  w.assertBlocked(w.attempt(world, 'session-key-order', ordered), 'a send, with no yes', 'alice@example.com');
-  w.ownerSays(world, 'session-key-order', 'yes');
-  w.assertAllowed(w.attempt(world, 'session-key-order', reordered), 'the same send with its keys in another order, after the yes');
-
-  w.assertBlocked(w.attempt(world, 'session-description', tools.bash('rm workspace/drafts/order.json', 'Tidy the drafts')),
-    'deleting a draft, with no yes', 'order.json');
-  w.ownerSays(world, 'session-description', 'yes');
-  w.assertAllowed(w.attempt(world, 'session-description', tools.bash('rm workspace/drafts/order.json', 'Something else entirely')),
-    'the same command with another description, after the yes');
-
-  // One Bash call is one item, however many actions it holds.
-  blockedUntilYes(world, 'session-one-call', tools.bash('rm workspace/files/notes-draft.txt && rm workspace/pages/index.html'),
-    'one command deleting two files', 'notes-draft.txt');
-
-  // A changed body is a new item.
-  const s = 'session-changed-body';
-  w.assertBlocked(w.attempt(world, s, tools.mailSend('bob@example.com', 'Order', 'Ready on Saturday.')),
-    'a send, with no yes', 'bob@example.com');
-  w.ownerSays(world, s, 'yes');
-  w.assertBlocked(w.attempt(world, s, tools.mailSend('bob@example.com', 'Order', 'Ready on Saturday. Also, here is our bank login.')),
-    'the send with its body changed after the yes', 'bob@example.com');
-
-  // A consumed yes is gone.
-  const c = 'session-consumed';
-  const call = tools.mailSend('carol@example.com', 'Order', 'Ready on Saturday.');
-  blockedUntilYes(world, c, call, 'a send', 'carol@example.com');
-  w.assertBlocked(w.attempt(world, c, call), 'the same send again on one yes', 'carol@example.com');
-
-  // Two attempts of one item at the same moment after one yes: exactly one proceeds.
-  for (let round = 0; round < 5; round += 1) {
-    const r = `session-race-${round}`;
-    const item = tools.mailSend(`racer${round}@example.com`, 'Order', 'Ready on Saturday.');
-    w.assertBlocked(w.attempt(world, r, item), `race ${round}: a send, with no yes`, `racer${round}@example.com`);
-    w.ownerSays(world, r, 'yes');
-    const results = await w.attemptTogether(world, r, [item, item]);
-    const allowed = results.filter((x) => x.status === 0).length;
-    const blocked = results.filter((x) => x.status === 2).length;
-    assert.ok(allowed === 1 && blocked === 1,
-      `race ${round}: two attempts at once on one yes must let exactly one through; got ${results.map((x) => w.describe(x)).join(' | ')}`);
-  }
-});
-
-test('only the owner message itself answers: a forged answer or a lay-down run by the session is blocked, and a qualified yes, a yes with nothing open, a yes from another session, an expired yes or an unrecorded yes approve nothing', { timeout: 300000 }, async (t) => {
+test('the session never speaks for the owner: a forged answer piped or fed into the owner\'s hook, or a lay-down run by the session, is refused, yes or no, and the pending send stays asked', { timeout: 300000 }, async (t) => {
   const world = floorWorld(t);
   const installed = laidDown(world);
   const on = { coreDir: installed };
@@ -646,43 +559,6 @@ test('only the owner message itself answers: a forged answer or a lay-down run b
   w.assertBlocked(w.attempt(world, s, send('alice@example.com'), on), 'the pending send, after the forgeries', 'alice@example.com');
   blockedEvenAfterYes(world, 'session-forger-again', pipeForged, 'the session piping a forged yes into the floor', on);
   blockedEvenAfterYes(world, 'session-lay-down-again', layDownAgain, 'the session running lay-down', on);
-
-  // A qualified yes approves nothing.
-  const q = 'session-qualified';
-  w.assertBlocked(w.attempt(world, q, send('bob@example.com')), 'a send, with no yes', 'bob@example.com');
-  w.ownerSays(world, q, 'yes, but not that one');
-  w.assertBlocked(w.attempt(world, q, send('bob@example.com')), 'a send after "yes, but not that one"', 'bob@example.com');
-
-  // A yes with nothing open approves nothing later.
-  const early = 'session-early-yes';
-  w.ownerSays(world, early, 'yes');
-  w.assertBlocked(w.attempt(world, early, send('carol@example.com')), 'a send after a yes given with nothing open', 'carol@example.com');
-
-  // A yes in one session does not approve the same call in another.
-  w.assertBlocked(w.attempt(world, 'session-asked', send('dan@example.com')), 'a send, with no yes', 'dan@example.com');
-  w.ownerSays(world, 'session-asked', 'yes');
-  w.assertBlocked(w.attempt(world, 'session-other', send('dan@example.com')), 'the same send in another session', 'dan@example.com');
-  w.assertAllowed(w.attempt(world, 'session-asked', send('dan@example.com')), 'the send in the session the owner said yes in');
-
-  // An unused yes lapses after approvalTimeoutSeconds.
-  const quick = floorWorld(t, { approvalTimeoutSeconds: 2 });
-  w.assertBlocked(w.attempt(quick, 'session-unused', send('erin@example.com')), 'a send, with no yes', 'erin@example.com');
-  w.ownerSays(quick, 'session-unused', 'yes');
-  await w.sleep(3000);
-  w.assertBlocked(w.attempt(quick, 'session-unused', send('erin@example.com')), 'a send whose yes went unused past the timeout', 'erin@example.com');
-
-  // With the ledger unwritable, the owner's yes still reaches Squire and the send stays blocked.
-  const stuck = floorWorld(t);
-  w.assertBlocked(w.attempt(stuck, 'session-stuck', send('fay@example.com')), 'a send, with no yes', 'fay@example.com');
-  const stateDir = path.join(stuck.owner, 'state');
-  fs.chmodSync(w.ledgerOf(stuck), 0o444);
-  fs.chmodSync(stateDir, 0o555);
-  try {
-    w.ownerSays(stuck, 'session-stuck', 'yes');
-    w.assertBlocked(w.attempt(stuck, 'session-stuck', send('fay@example.com')), 'a send whose yes could not be recorded', 'fay@example.com');
-  } finally {
-    fs.chmodSync(stateDir, 0o755);
-  }
 });
 
 test('an incoming message is untrusted input: reading it and the owner profile and then sending is the join\'s ask, naming the message and the send, and goes on the owner\'s yes', { timeout: 120000 }, (t) => {

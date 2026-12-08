@@ -1,18 +1,10 @@
-"""Records the owner's yes or no, and adds Squire's own notes (a reply that
-did not count, a request that lapsed, a release is waiting; the weekly
-allowance; the upgrade advice; the handover note and the /clear prompt), run
-by Claude Code on every message the owner sends. Only the owner's own
-message answers a request.
-
-The owner answers in plain words (OwnerAnswer): a yes or no as a person
-gives it, a request named in any common spelling, or several answers, each
-on a line of its own naming its request. A message counts only when Squire
-can read every line of it for sure as one answer; while a request of the
-job is open, a message it cannot read for sure answers nothing, whatever
-its words, and Squire's note in that turn says so and asks again. Any other
-message may carry the notes (what this hook prints, Claude Code adds to the
-session's context for that turn as Squire's own hook, never as a message
-from anyone).
+"""Adds Squire's own notes (a release is waiting; the weekly allowance; the
+upgrade advice; the handover note and the /clear prompt; a voice note that
+was not transcribed), run by Claude Code on every message the owner sends.
+What this hook prints, Claude Code adds to the session's context for that
+turn as Squire's own hook, never as a message from anyone. The owner answers
+Squire's asks in Claude Code's own prompt, never by a message, so no message
+is read as a yes or a no.
 Always exits 0: the owner's message reaches Squire whatever happens here.
 """
 
@@ -25,187 +17,18 @@ import time
 CORE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 
-class OwnerAnswer:
-    """The owner's answers in plain words, read line by line. A line is one
-    answer when Squire can read it for sure: an answer word first (yes, ok,
-    okay, yeah, yep or sure; no or nope), then at most one request in any
-    common spelling (r-2, R2, r2 or R-2) and only words that agree with the
-    answer (please, go ahead, allow it, thanks), with commas or spaces
-    between, at most a full stop or an exclamation mark at its end, and no
-    question mark. A message counts only when every line of it is such an
-    answer. A bare answer, alone in its message, answers the one request
-    open in this job, and only while no other request of this job has been
-    withdrawn since it was raised or lapsed without the owner being told;
-    with several lines, each names its request, and a request given both a
-    yes and a no is not answered.
-
-    While a request of this job is open, every message of the owner's that
-    does not count, in whole or in part, gets Squire's note in that turn,
-    whatever its words: that it did not count and why, and, for each request
-    still open, how to answer it. With no request of this job open there is
-    nothing to answer, and a message Squire cannot read as an answer gets no
-    note. A request that lapsed with no answer is told once, at the owner's
-    next message, whatever it says. A wake-up (Squire's own background
-    work) and a message that starts with Squire's own note's opening words
-    are never the owner's answer and get no note."""
-
-    # A message that is only a bare yes or no, perhaps naming a request: the
-    # other notes are not added to it.
-    PATTERN = re.compile(r'^(yes|no)(?:\s+([A-Za-z0-9][A-Za-z0-9-]*))?[.!]?$', re.IGNORECASE)
-    YES = frozenset({'yes', 'ok', 'okay', 'yeah', 'yep', 'sure'})
-    NO = frozenset({'no', 'nope'})
-    AGREES = {'yes': frozenset({'please', 'go', 'ahead', 'allow', 'it', 'do', 'thanks', 'thank', 'you'}),
-              'no': frozenset({'thanks', 'thank', 'you'})}
-    REQUEST = re.compile(r'[Rr]-?([0-9]{1,9})')
-    WORD = re.compile(r'[A-Za-z0-9-]+')
-    TOKENS = re.compile(r'[ \t]*,[ \t]*|[ \t]+')
-
-    UNCLEAR = 'Squire could not tell for sure that it was a plain yes or no to one request'
-    MORE = 'more than one request is open and it named none'
-    SINCE = ('another request of this job was withdrawn or has lapsed, so a yes or no that names no request could '
-             'mean either')
-    NOT_OPEN = '{id} is not an open request in this job'
-    BOTH = 'it said both yes and no to {id}'
-    NOTE = '{subject} did not count as an answer, because {why}; nothing was allowed by it.'
-    REPLY = 'the owner\'s reply'
-    REST = 'the owner\'s answer to {ids} counted, but the rest of the reply'
-    ASK = 'Tell the owner so plainly and ask again in plain words, one answer to a line.'
-    EACH = 'To allow {id}, reply yes {id} on a line of its own; to refuse it, reply no {id}.'
-    NONE_OPEN = 'No request is waiting for the owner\'s answer now.'
-    LAPSED = ('request {id} lapsed before the owner answered it, so its action was not done and it can no longer be '
-              'answered. Tell the owner so plainly; if it is still wanted, ask again by trying the action again, and '
-              'the safety floor raises a new request.')
-
-    @classmethod
-    def request_of(cls, word):
-        """A request as the ledger names it (r-2) from any common spelling."""
-        match = cls.REQUEST.fullmatch(word)
-        return f'r-{int(match.group(1))}' if match else None
-
-    @classmethod
-    def line(cls, text):
-        """('yes' or 'no', request or None) for a line read for sure as one
-        answer; 'unclear' for a line with an answer word or a request in it
-        that is not one; None for a line with neither."""
-        words = [w.lower() for w in cls.WORD.findall(text)]
-        if not any(w in cls.YES or w in cls.NO or cls.REQUEST.fullmatch(w) for w in words):
-            return None
-        text = text.strip()
-        if text[-1:] in ('.', '!'):
-            text = text[:-1]
-        tokens = cls.TOKENS.split(text.strip())
-        if not tokens or not all(cls.WORD.fullmatch(t) for t in tokens):
-            return 'unclear'
-        first = tokens[0].lower()
-        answer = 'yes' if first in cls.YES else 'no' if first in cls.NO else None
-        if answer is None:
-            return 'unclear'
-        request = None
-        for token in tokens[1:]:
-            named = cls.request_of(token)
-            if named and request is None:
-                request = named
-            elif named or token.lower() not in cls.AGREES[answer]:
-                return 'unclear'
-        return answer, request
-
-    @classmethod
-    def read(cls, prompt):
-        """Each line's (answer, request or None) when every line that is not
-        blank is one answer, else None: the message is not read as an
-        answer."""
-        lines = [cls.line(text) for text in prompt.splitlines() if text.strip()]
-        if not lines or any(x is None or x == 'unclear' for x in lines):
-            return None
-        return lines
-
-    @staticmethod
-    def own(prompt):
-        """False for a wake-up or a message that starts with Squire's own
-        note's opening words: never the owner's answer."""
-        start = prompt.lstrip()
-        return not (start.startswith(UsageNotes.WAKE_UP) or start.startswith(ReleaseNote.HEAD.rstrip()))
-
-    @classmethod
-    def handle(cls, raw):
-        sys.path.insert(0, os.path.join(CORE, 'lib'))
-        from squire import Config, Ledger, Record
-
-        event = json.loads(raw.decode('utf-8'))
-        if not isinstance(event, dict) or event.get('hook_event_name') != 'UserPromptSubmit':
-            return
-        prompt, session = event.get('prompt'), event.get('session_id')
-        if not isinstance(prompt, str) or not isinstance(session, str) or not session or not cls.own(prompt):
-            return
-        answers = cls.read(prompt)
-        config = Config()
-        now = time.time()
-        with Ledger(config.ledger_path) as ledger:
-            lapsed = [r['id'] for r in ledger.lapsed_untold(session, now, config.timeout)]
-            for request in lapsed:
-                ledger.lapse_told(session, request, now)
-            pending = ledger.open_requests(session, now, config.timeout)
-            chosen, why = cls.choose(answers, pending, lapsed, ledger, session)
-            for answer, request in chosen:
-                ledger.append({'type': 'answer', 'request': request, 'session': session, 'answer': answer, 'at': now})
-            still = [r['id'] for r in ledger.open_requests(session, now, config.timeout)]
-        if chosen:
-            # Squire's record holds the owner's answers; a record that cannot
-            # be written leaves them standing in the ledger.
-            Record.add(config, [(session, f'answered {answer} {request}', '', '', '') for answer, request in chosen], now)
-        for request in lapsed:
-            print(ReleaseNote.HEAD + cls.LAPSED.format(id=request))
-        if why:
-            print(ReleaseNote.HEAD + cls.note([r for _, r in chosen], why, still))
-
-    @classmethod
-    def choose(cls, answers, pending, lapsed, ledger, session):
-        """([(answer, request)] that count, [why each part did not]). A
-        message not read as an answer counts for nothing and, while a request
-        is open, is told so, whatever its words."""
-        if answers is None:
-            return [], ([cls.UNCLEAR] if pending else [])
-        named = [(a, r) for a, r in answers if r]
-        if len(named) != len(answers):
-            if len(answers) > 1:
-                return [], [cls.UNCLEAR]
-            if not pending:
-                return [], []
-            if len(pending) > 1:
-                return [], [cls.MORE]
-            only = pending[0]
-            if lapsed or ledger.withdrawn_since(session, only.get('at', 0)):
-                return [], [cls.SINCE]
-            return [(answers[0][0], only['id'])], []
-        open_ids = {r['id'] for r in pending}
-        given = {}
-        for answer, request in named:
-            given.setdefault(request, set()).add(answer)
-        chosen, why = [], []
-        for request, said in given.items():
-            if len(said) > 1:
-                why.append(cls.BOTH.format(id=request))
-            elif request not in open_ids:
-                why.append(cls.NOT_OPEN.format(id=request))
-            else:
-                chosen.append((next(iter(said)), request))
-        return chosen, why
-
-    @classmethod
-    def note(cls, counted, why, still):
-        """Squire's note on a reply that did not count, in whole or in part."""
-        subject = cls.REST.format(ids=', '.join(counted)) if counted else cls.REPLY
-        text = cls.NOTE.format(subject=subject, why='; and '.join(why))
-        if still:
-            return ' '.join([text, cls.ASK] + [cls.EACH.format(id=request) for request in still])
-        return f'{text} {cls.NONE_OPEN}'
+def own(prompt):
+    """False for a wake-up (Squire's own background work) or a message that
+    starts with Squire's own note's opening words."""
+    start = prompt.lstrip()
+    return not (start.startswith(UsageNotes.WAKE_UP) or start.startswith(ReleaseNote.HEAD.rstrip()))
 
 
 class ReleaseNote:
     """Squire's own note that a release is waiting, in the notice's words
     (its version from the staged, signed manifest; Squire Update named; no
-    command, path or terminal): printed with an owner's message that is not
-    a bare yes or no, when a release is staged and the note has not been
+    command, path or terminal): printed with an owner's message, when a
+    release is staged and the note has not been
     added for that version in this job in the last 7 days. update.json
     records the last one under note ({version, session, at})."""
 
@@ -225,8 +48,6 @@ class ReleaseNote:
         prompt, session = event.get('prompt'), event.get('session_id')
         if not isinstance(prompt, str) or not isinstance(session, str) or not session:
             return
-        if OwnerAnswer.PATTERN.match(prompt.strip()):
-            return
         releases = Releases(Config().home)
         version = releases.staged()
         if not version:
@@ -245,7 +66,7 @@ class ReleaseNote:
 class UsageNotes:
     """Squire's own notes from the plan's usage and the conversation's
     length, each a line of its own starting with the release note's head,
-    added to an owner's message that is not a bare yes or no (never to a
+    added to an owner's message (never to a
     "Squire wake-up:" message, Squire's own background work):
 
     - the weekly line, when the weekly window is above 70% in a known usage
@@ -292,7 +113,7 @@ class UsageNotes:
         config, now = Config(), time.time()
         own = not prompt.lstrip().startswith(cls.WAKE_UP)
         messages = cls.count(config.home, now, own)
-        if not own or OwnerAnswer.PATTERN.match(prompt.strip()):
+        if not own:
             return
         usage = read_usage(config.home, now)
         notes = []
@@ -408,7 +229,7 @@ class VoiceNoteNote:
         if not isinstance(event, dict) or event.get('hook_event_name') != 'UserPromptSubmit':
             return
         prompt, session = event.get('prompt'), event.get('session_id')
-        if not isinstance(prompt, str) or not isinstance(session, str) or not session or not OwnerAnswer.own(prompt):
+        if not isinstance(prompt, str) or not isinstance(session, str) or not session or not own(prompt):
             return
         home = Config().home
         found = VoiceNoteReasons.found(home)
@@ -442,7 +263,7 @@ if __name__ == '__main__':
         raw = sys.stdin.buffer.read()
     except Exception:
         raw = b''
-    for handler in (OwnerAnswer, ReleaseNote, UsageNotes, VoiceNoteNote, FirstConversationMark):
+    for handler in (ReleaseNote, UsageNotes, VoiceNoteNote, FirstConversationMark):
         try:
             handler.handle(raw)
         except Exception:

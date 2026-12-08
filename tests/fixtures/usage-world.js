@@ -168,11 +168,14 @@ function laidFloor(world, env = {}) {
   const takes = (group, tool) => !group.matcher || group.matcher === '*' || new RegExp(`^(?:${group.matcher})$`).test(tool);
   const hooks = groups.flatMap((g) => (g.hooks || []).filter((h) => h.type === 'command').map((h) => ({ group: g, command: h.command })));
   const run = (session, call, permissionMode = 'default') => {
+    // A call the owner allowed in Claude Code's prompt goes ahead (w.promptOf).
+    const allowed = hooks.some((h) => takes(h.group, call[0])) ? w.allowedPrompt(world, session, call) : null;
+    if (allowed) return allowed;
     const results = hooks.filter((h) => takes(h.group, call[0])).map((h) => {
       const r = spawnSync('/bin/sh', ['-c', h.command], {
         input: JSON.stringify(w.preToolUseEvent(world, session, call, { permissionMode })), cwd: world.owner, encoding: 'utf8', env: w.productEnv(world, env), timeout: 30000,
       });
-      return { status: r.status, signal: r.signal, stdout: r.stdout || '', stderr: r.stderr || '', error: r.error ? String(r.error.message || r.error) : '' };
+      return w.promptOf(world, session, call, { status: r.status, signal: r.signal, stdout: r.stdout || '', stderr: r.stderr || '', error: r.error ? String(r.error.message || r.error) : '' });
     });
     if (!results.length) return { status: null, signal: null, stdout: '', stderr: '', error: `no PreToolUse command hook in ${settingsFile} takes ${call[0]}` };
     return results.find((r) => r.status !== 0) || results[results.length - 1];

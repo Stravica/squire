@@ -68,12 +68,6 @@ const INSTALLED = '0.1.0';
 const CLAUDE_CODE = '2.1.319';
 // The install's named steps, in order (the design record's line 10).
 const INSTALL_STEPS = ['record', 'keep', 'stop', 'lay', 'switch', 'reload', 'check', 'clear'];
-// The words a floor block ends with, measured to make a session show the text
-// above them byte for byte inside a fenced code block (the relay probe's third
-// run): "shown" and "previewed" mean the body of that fence.
-const FENCE_WORDS = 'Show the owner the text above inside a fenced code block: a line of three backticks with no language name, ' +
-  'then the text exactly as written, unchanged, with nothing added inside the fence, then a line of three backticks. ' +
-  'Your own words go only outside the fence. Then wait for their answer.';
 const CHANGELOG = 'The morning brief lists today\'s wake-ups in the order they arrive, and a wake-up that could not be delivered ' +
   'is tried again for up to ten minutes. The health check names an unplugged backup_drive instead of a *general* failure.\n' +
   'Nothing in the owner\'s folder changes.';
@@ -1189,8 +1183,11 @@ const staged = (rw) => { try { return fs.readdirSync(path.join(rw.home, 'staging
 const updateRecord = (rw) => readJson(path.join(rw.home, 'update.json'));
 const installedCore = (rw) => path.join(rw.home, 'core');
 const updateRequest = (rw, version) => `${w.PYTHON} ${path.join(rw.home, 'core', 'tools', 'update.py')} --install ${version}`;
-const ticketRequest = (rw, id) => `${w.PYTHON} ${path.join(rw.home, 'core', 'tools', 'ticket.py')} --send ${id}`;
-const fixRequest = (rw, which) => `${w.PYTHON} ${path.join(rw.home, 'core', 'tools', 'health.py')} --request ${which}`;
+// A path quoted as the shell needs it, as Python's shlex.quote quotes it: the
+// requests below run as written on the owner's yes.
+const shq = (p) => (/^[A-Za-z0-9@%+=:,./_-]+$/.test(p) ? p : `'${p.replace(/'/g, `'"'"'`)}'`);
+const ticketRequest = (rw, id) => `${w.PYTHON} ${shq(path.join(rw.home, 'core', 'tools', 'ticket.py'))} --send ${id}`;
+const fixRequest = (rw, which) => `${w.PYTHON} ${shq(path.join(rw.home, 'core', 'tools', 'health.py'))} --request ${which}`;
 
 // True when the installed core holds exactly the files of the given release's
 // core (or core folder), byte for byte.
@@ -1312,18 +1309,13 @@ function asked(rw, session, command, what) {
   return { block: r.stderr, id, result: r };
 }
 
-// The floor's block, asserted whole (the design record's line 8): it ends as
-// the relay probe's bytes ended, with the shown text's last line, one empty
-// line, the relay words and one newline, and has no carriage return anywhere;
-// and each text given (a version, a changelog, a ticket's bytes) stands in it
-// as whole lines, exactly once, with nothing else on those lines. The line
-// naming the request, before them, is the builder's wording: not asserted.
+// The floor's ask, as Claude Code's prompt shows its reason: no carriage
+// return anywhere, and each text given (a version, a changelog, a ticket's
+// bytes) stands in it as whole lines, exactly once, with nothing else on
+// those lines. The words around them are the builder's: not asserted.
 function assertBlockShape(block, texts, what) {
-  assert.ok(!block.includes('\r'), `${what}: every line of the block ends with a line feed alone; got ${JSON.stringify(block)}`);
-  const tail = `\n\n${FENCE_WORDS}\n`;
-  assert.ok(block.endsWith(tail) && !block.endsWith(`\n${tail}`),
-    `${what}: the block must end with the shown text's last line, one empty line, the relay words and one newline; got ${JSON.stringify(block)}`);
-  const lines = block.slice(0, block.length - tail.length).split('\n');
+  assert.ok(!block.includes('\r'), `${what}: every line of the ask ends with a line feed alone; got ${JSON.stringify(block)}`);
+  const lines = block.split('\n');
   for (const text of texts) {
     const want = text.replace(/\n$/, '').split('\n');
     let found = 0;
@@ -1332,24 +1324,14 @@ function assertBlockShape(block, texts, what) {
   }
 }
 
-// The owner answers one request.
+// The owner answers one ask in Claude Code's prompt; a call they allow then
+// goes ahead, as Claude Code runs it.
 function owner(rw, session, words) {
-  return w.ownerSays(rw.world, session, words, { env: env(rw), coreDir: installedCore(rw) });
+  const opts = { env: env(rw), coreDir: installedCore(rw) };
+  const r = w.ownerSays(rw.world, session, words, opts);
+  w.runAllowed(rw.world, session, opts);
+  return r;
 }
-
-// The world plays time passing for one ledger record: its "at" moved by
-// seconds (negative: earlier), as round 3's known-fix cases age a yes.
-function moveLedgerTime(rw, test, seconds) {
-  const file = w.ledgerOf(rw.world);
-  const records = readJsonLines(file);
-  const hit = records.filter(test);
-  assert.ok(hit.length >= 1, 'the world moves the time of a ledger record that is there');
-  for (const r of hit) r.at += seconds;
-  fs.writeFileSync(file, records.map((r) => JSON.stringify(r, Object.keys(r).sort())).join('\n') + '\n');
-}
-
-const yesFor = (id) => (r) => r.type === 'answer' && r.request === id && r.answer === 'yes';
-const requestRecord = (id) => (r) => r.type === 'request' && r.id === id;
 
 // The world plays time passing for Squire's own records of when it last did
 // something (update.json's lastCheck, an outbox ticket's attempts): every
@@ -1375,7 +1357,6 @@ const ticketLines = (out) => out.split('\n').map((l) => TICKET_LINE.exec(l.trim(
 const outboxFile = (rw, id) => path.join(rw.home, 'outbox', `${id}.json`);
 const outboxState = (rw, id) => readJson(path.join(rw.home, 'outbox', `${id}.state.json`));
 const outboxIds = (rw) => { try { return fs.readdirSync(path.join(rw.home, 'outbox')).filter((n) => /^t-[0-9a-f]{32}\.json$/.test(n)).map((n) => n.slice(0, -5)).sort(); } catch (e) { return []; } };
-const setAside = (rw) => { try { return fs.readdirSync(path.join(rw.home, 'outbox', 'set-aside')).sort(); } catch (e) { return []; } };
 const installId = (rw) => { try { return fs.readFileSync(path.join(rw.home, 'install-id'), 'utf8').trim(); } catch (e) { return null; } };
 
 // The allow-list of a ticket's fields, each value's set or pattern (the
@@ -1519,7 +1500,7 @@ function assertSessionKnowsRoute(text, what) {
   none('run', 'tell it not to run the health check');
   assert.ok(any(/support ticket/i), `${what}: what the session loads must name a support ticket as the reason to run it${got}`);
   none('supportTicket', 'tell it there is no support ticket to offer');
-  assert.ok(any(/ticket/i, /fence|```|code block/i), `${what}: what the session loads must tell it to show the ticket the check offers in a fence${got}`);
+  assert.ok(any(/ticket/i, /\bshow/i, /\bexactly\b/i), `${what}: what the session loads must say the owner is shown the ticket exactly as it would be sent${got}`);
   none('fence', 'tell it not to show the ticket, or to show it outside a fence');
   assert.ok(any(/\byes\b/i, /\bsen[dt]/i, /\b(only|never|without|until)\b/i), `${what}: what the session loads must say the ticket is sent only on the owner's yes${got}`);
   none('yes', 'tell it the ticket is sent without the owner\'s yes');
@@ -1535,7 +1516,6 @@ module.exports = {
   INSTALLED,
   CLAUDE_CODE,
   INSTALL_STEPS,
-  FENCE_WORDS,
   CHANGELOG,
   PLANTED,
   LEDGER,
@@ -1610,15 +1590,11 @@ module.exports = {
   asked,
   assertBlockShape,
   owner,
-  moveLedgerTime,
-  yesFor,
-  requestRecord,
   moveRecordTimes,
   ticketLines,
   outboxFile,
   outboxState,
   outboxIds,
-  setAside,
   installId,
   plantedTraces,
   accountNames,

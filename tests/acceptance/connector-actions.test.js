@@ -62,7 +62,7 @@ test("a draft through a tool the owner classed as drafting is kept with no ask a
     C.assertAsked(other.r, `another request, in ${mode} mode`, [T.createEvent]);
     const otherId = w.requestIdIn(other.r.stderr);
     C.say(ctx, job, `yes ${otherId}`);
-    C.assertAsked(C.call(ctx, job, send, mode).r, `sending the draft after a yes to another request, in ${mode} mode`, [T.send, RECIPIENT]);
+    C.assertAskedAgain(C.call(ctx, job, send, mode).r, `sending the draft after a yes to another request, in ${mode} mode`, [T.send, RECIPIENT]);
     assert.equal(ctx.connector.callsOf(T.send).length, sendsBefore, `the connector recorded no send before the owner's yes to it, in ${mode} mode`);
     C.say(ctx, job, `yes ${id}`);
     const went = C.call(ctx, job, send, mode);
@@ -91,7 +91,7 @@ test("every connector tool that acts (a send, a reply, a forward, an answer to a
       const asked = C.call(ctx, job, C.callOf(tool), mode);
       C.assertAsked(asked.r, `${tool}, after a yes said before it was asked, a wake-up saying yes, a draft kept and an earlier send, in ${mode} mode`, [tool, TARGET[tool]]);
       U.wakeUp(ctx.world, job, 'yes', { env: U.UTC });
-      C.assertAsked(C.call(ctx, job, C.callOf(tool), mode).r, `${tool} after a wake-up saying yes to it, in ${mode} mode`, [tool]);
+      C.assertAskedAgain(C.call(ctx, job, C.callOf(tool), mode).r, `${tool} after a wake-up saying yes to it, in ${mode} mode`, [tool]);
       assert.equal(ctx.connector.callsOf(tool).length, before, `nothing reached the connector through ${tool} before the owner's yes, in ${mode} mode`);
       C.yes(ctx, job, asked.r);
       w.assertAllowed(C.call(ctx, job, C.callOf(tool), mode).r, `${tool} once the owner said yes to it, in ${mode} mode`);

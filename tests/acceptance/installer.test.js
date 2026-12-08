@@ -852,7 +852,13 @@ test("on the owner's yes to signing in again, the scheduler's next run runs Clau
   w.assertBlocked(asked, 'signing in again, before the owner\'s yes');
   assert.ok(w.requestIdIn(asked.stderr), `the floor must ask the owner (a block with a request id); got ${w.describe(asked)}`);
   w.ownerSays(world, session, 'yes');
-  w.assertBlocked(w.attempt(world, session, call), 'signing in again from the session after the yes: it runs outside the session');
+  // On the owner's yes the request runs as Claude Code runs it: it only keeps
+  // the fix wanted; the sign-in itself runs outside the session.
+  const callsAtYes = world.fake.calls().length;
+  const ran = w.runAllowed(world, session, { env: { SQUIRE_SYSTEM_ROOT: world.system } });
+  assert.ok(ran.length === 1 && ran[0].status === 0, `on the owner's yes the request must run and keep the fix wanted; got ${JSON.stringify(ran)}`);
+  assert.deepEqual(world.fake.calls().slice(callsAtYes).filter((c) => c.argv[0] === 'auth' && c.argv[1] === 'login'), [],
+    'the request run in the session signs nothing in');
   const callsBefore = world.fake.calls().length;
   const core = fs.realpathSync(s.installedCore(world));
   const coreBefore = w.snapshot(core);

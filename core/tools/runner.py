@@ -543,8 +543,11 @@ class Runner:
         self.started_at = time.time()
         with open(self.log, 'ab') as log:
             self.offset = os.fstat(log.fileno()).st_size
+            # The normal mode: Squire's safety floor allows every call but its
+            # asks, which are Claude Code's own prompt; if the floor ever
+            # fails, Claude Code's own asks stand in, never a dead session.
             self.server = subprocess.Popen(
-                [claude.path, 'remote-control', '--spawn', 'session', '--permission-mode', 'bypassPermissions',
+                [claude.path, 'remote-control', '--spawn', 'session', '--permission-mode', 'default',
                  '--name', self.name()],
                 cwd=self.owner, env=claude.env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                 start_new_session=True)

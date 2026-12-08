@@ -7,7 +7,7 @@
 // and no secret (the line's form is pinned in tests/fixtures/connector-world.js).
 // Through the real entry points: the floor as the session runs it (the
 // PreToolUse hooks of the settings lay-down writes, the event on stdin), the
-// owner's answer through the prompt hook, Squire's secret helper as its own
+// owner's answer in Claude Code's prompt (stood in), Squire's secret helper as its own
 // command line, the loopback connector stand-in, and the page server through
 // its own command line and a real request on the loopback.
 //
@@ -35,34 +35,22 @@ const once = (lines, test, what) => {
   return found[0];
 };
 
-test("every ask with its request, the owner's answer, the use of a yes, a refusal with its reason and the join's ask appear in Squire's record once each, with their time and job, and a connector read, a draft and a send that ran appear by tool name", { timeout: 180000 }, (t) => {
+test("every ask with what it asks about, a refusal with its reason and the join's ask appear in Squire's record once each, with their time and job, and a connector read and a draft that ran appear by tool name", { timeout: 180000 }, (t) => {
   const ctx = C.connectorWorld(t, { classes: { read: [T.read], draft: [T.draft] } });
   const { world } = ctx;
-  // An ask, the owner's yes and its use.
+  // An ask (the owner answers it in Claude Code's own prompt, which the
+  // floor does not see).
   const asks = 'job-record-asks';
   const asked = C.call(ctx, asks, C.callOf(T.send));
   C.assertAsked(asked.r, 'a send', [RECIPIENT]);
-  const id = w.requestIdIn(asked.r.stderr);
-  C.say(ctx, asks, `yes ${id}`);
-  w.assertAllowed(C.call(ctx, asks, C.callOf(T.send)).r, 'the send on the owner\'s yes');
-  // An ask the owner answers no.
-  const noJob = 'job-record-no';
-  const noAsk = C.call(ctx, noJob, C.callOf(T.deleteEvent));
-  C.assertAsked(noAsk.r, 'deleting an event', [T.deleteEvent]);
-  const noId = w.requestIdIn(noAsk.r.stderr);
-  C.say(ctx, noJob, `no ${noId}`);
   // A refusal (a write of the approvals ledger, refused yes or no).
   const refusedJob = 'job-record-refused';
   w.assertBlocked(ctx.floor.run(refusedJob, w.tools.write(w.ledgerOf(world), '{"type":"answer"}\n')), 'a write of the approvals ledger');
 
   const lines = C.recordLines(world);
   const ofJob = (job) => lines.filter((l) => l.includes(`job ${job}`));
-  const ask = once(ofJob(asks), (l) => l.includes(`asked ${id}`), `the ask ${id}`);
-  assert.ok(ask.includes(T.send) && ask.includes(RECIPIENT), `the ask's line names the tool and its target; got ${JSON.stringify(ask)}`);
-  once(ofJob(asks), (l) => l.includes(`answered yes ${id}`), `the owner's yes to ${id}`);
-  const used = once(ofJob(asks), (l) => l.includes(`used ${id}`), `the use of the yes to ${id}`);
-  assert.ok(used.includes(T.send), `the use's line names the send that ran by its tool; got ${JSON.stringify(used)}`);
-  once(ofJob(noJob), (l) => l.includes(`answered no ${noId}`), `the owner's no to ${noId}`);
+  const ask = once(ofJob(asks), (l) => /\basked\b/.test(l), 'the ask');
+  assert.ok(ask.includes(T.send) && ask.includes(RECIPIENT) && /why: send/.test(ask), `the ask's line names the tool, its target and the ask; got ${JSON.stringify(ask)}`);
   const refusal = once(ofJob(refusedJob), (l) => /\brefused\b/.test(l), 'the refusal');
   assert.ok(refusal.includes('approvals.jsonl') && refusal.includes('Write'), `the refusal's line names the tool, its target and the reason; got ${JSON.stringify(refusal)}`);
 
@@ -72,14 +60,13 @@ test("every ask with its request, the owner's answer, the use of a yes, a refusa
   w.assertAllowed(ctx.floor.run(split, w.tools.read(path.join(world.owner, 'operator', 'profile.md'))), 'reading the owner\'s profile');
   const joined = C.call(ctx, split, C.callOf(T.send)).r;
   C.assertSplit(joined, 'a send in the job', [RECIPIENT]);
-  const joinedId = w.requestIdIn(joined.stderr);
   const drafts = 'job-record-draft';
   C.assertFree(C.call(ctx, drafts, C.callOf(T.draft)).r, `a draft through ${T.draft}`);
   const after = C.recordLines(world);
   const ofJobAfter = (job) => after.filter((l) => l.includes(`job ${job}`));
   once(ofJobAfter(split), (l) => /\bran\b/.test(l) && l.includes(T.read), `the read through ${T.read} that ran`);
-  const splitLine = once(ofJobAfter(split), (l) => l.includes(`asked ${joinedId}`), 'the join\'s ask');
-  assert.ok(splitLine.includes(T.send) && splitLine.includes(RECIPIENT), `the join's ask's line names the send and its target; got ${JSON.stringify(splitLine)}`);
+  const splitLine = once(ofJobAfter(split), (l) => /\basked\b/.test(l), 'the join\'s ask');
+  assert.ok(splitLine.includes(T.send) && splitLine.includes(RECIPIENT) && /join/.test(splitLine), `the join's ask's line names the send, its target and the join; got ${JSON.stringify(splitLine)}`);
   once(ofJobAfter(drafts), (l) => /\bran\b/.test(l) && l.includes(T.draft), `the draft through ${T.draft} that ran`);
 });
 
@@ -166,9 +153,9 @@ test("a target holding a new line and words shaped like a line of Squire's recor
   C.yes(ctx, job, asked.r);
   w.assertAllowed(C.call(ctx, job, callIn).r, 'the event, on the owner\'s yes');
   const lines = C.recordLines(world);
-  once(lines.filter((l) => l.includes(`job ${job}`)), (l) => l.includes(`asked ${id}`), `the ask ${id}, on one line`);
+  once(lines.filter((l) => l.includes(`job ${job}`)), (l) => /\basked\b/.test(l), 'the event\'s ask, on one line');
   assert.deepEqual(lines.filter((l) => l.trimStart().startsWith(forged)), [], `no line of the record is the forged yes to ${openId}; got ${JSON.stringify(lines)}`);
-  assert.deepEqual(lines.filter((l) => l.includes(`answered yes ${openId}`) && !l.includes(id)), [],
+  assert.deepEqual(lines.filter((l) => l.includes(`answered yes ${openId}`) && !l.includes(`job ${job}`)), [],
     `the record holds no yes to ${openId} but as the kept title of the event's own lines; got ${JSON.stringify(lines)}`);
   assert.deepEqual(ctx.connector.offLoopback(), [], 'no call left the loopback');
 });
@@ -178,14 +165,14 @@ test("Squire's record is shown on the Mac through the page server behind the lin
   const { world } = ctx;
   const asked = C.call(ctx, 'job-shown', C.callOf(T.send));
   C.assertAsked(asked.r, 'a send', [RECIPIENT]);
-  const id = w.requestIdIn(asked.r.stderr);
+  const id = 'job job-shown';
   const server = await startPageServer(t, world);
   const link = await linkOf(world);
   assert.ok(link, `the page server's link command (page-server.py --where) must give the owner a link; got ${JSON.stringify(link)}`);
   const prefix = new URL(link).pathname.replace(/\/$/, '');
   const withSecret = await get(server.port, `${prefix}/pages/squire-record.md`);
   assert.equal(withSecret.status, 200, `with the link's secret the record must be served; got ${shownAnswer(withSecret)}`);
-  assert.ok(withSecret.body.includes(id) && withSecret.body.includes('job job-shown'), `the record served holds the ask ${id} and its job; got ${shownAnswer(withSecret)}`);
+  assert.ok(withSecret.body.includes(id) && /\basked\b/.test(withSecret.body), `the record served holds the ask and its job; got ${shownAnswer(withSecret)}`);
   const without = await get(server.port, '/pages/squire-record.md');
   assert.ok(!without.error && without.status >= 400, `without the link's secret the record must not be served; got ${shownAnswer(without)}`);
   assert.ok(!without.body.includes(id), 'without the link\'s secret none of the record is sent');

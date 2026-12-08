@@ -191,20 +191,22 @@ class Delivery:
 
 
 class FixTick:
-    """The outside job for the health check's known fixes: when the approvals
-    ledger holds an owner's yes to a known fix not yet used, the scheduler's
-    run runs the health check's perform step once, bounded, with an
-    environment built from nothing."""
+    """The outside job for the health check's known fixes: when a fix the
+    owner said yes to is wanted (the health check's runtime record, which the
+    session cannot write), the scheduler's run runs the health check's
+    perform step once, bounded, with an environment built from nothing."""
 
     WITHIN = 1200
+    WANTED = 'fixes-wanted.json'
 
     def __init__(self, config):
         self.config = config
 
     def run(self):
-        from squire import Ledger, System
+        from squire import Runtime, System
 
-        if not Ledger.fix_pending(self.config.ledger_path):
+        wanted = Runtime.read(self.config.home, self.WANTED).get('wanted')
+        if not (isinstance(wanted, list) and wanted):
             return
         try:
             subprocess.run([System.command('/usr/bin/python3'), '-B', os.path.join(CORE, 'tools', 'health.py'), '--perform'],
