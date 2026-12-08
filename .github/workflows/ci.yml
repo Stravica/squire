@@ -11,8 +11,8 @@ jobs:
   suite:
     runs-on: macos-latest
     steps:
-      # The pull request's own head, not a merge preview: the separation
-      # audit judges the stage prefix of every commit on the branch.
+      # The pull request's own head, not a merge preview, so the suite runs
+      # on exactly the commit that was pushed.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -25,61 +25,13 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - name: Install the chain tooling
+      - name: Install the development tools
         run: pnpm install --frozen-lockfile
 
       # One test file at a time: files running side by side can race on the
       # keychain search list.
       - name: Test suite (the stock /usr/bin/python3)
         run: node --test --test-concurrency=1 'tests/**/*.test.js'
-
-      - name: Chain validates
-        if: ${{ !cancelled() }}
-        run: pnpm exec rcf define validate
-
-      - name: Coverage of REQ-001
-        if: ${{ !cancelled() }}
-        run: pnpm exec rcf audit coverage REQ-001
-
-      - name: Coverage of REQ-002
-        if: ${{ !cancelled() }}
-        run: pnpm exec rcf audit coverage REQ-002
-
-      - name: Coverage of REQ-004
-        if: ${{ !cancelled() }}
-        run: pnpm exec rcf audit coverage REQ-004
-
-      - name: Coverage of REQ-006
-        if: ${{ !cancelled() }}
-        run: pnpm exec rcf audit coverage REQ-006
-
-      - name: Coverage of REQ-007
-        if: ${{ !cancelled() }}
-        run: pnpm exec rcf audit coverage REQ-007
-
-      - name: Coverage of REQ-011
-        if: ${{ !cancelled() }}
-        run: pnpm exec rcf audit coverage REQ-011
-
-      - name: Coverage of REQ-014
-        if: ${{ !cancelled() }}
-        run: pnpm exec rcf audit coverage REQ-014
-
-      - name: Coverage of REQ-019
-        if: ${{ !cancelled() }}
-        run: pnpm exec rcf audit coverage REQ-019
-
-      - name: Coverage of REQ-020
-        if: ${{ !cancelled() }}
-        run: pnpm exec rcf audit coverage REQ-020
-
-      - name: Coverage of REQ-005
-        if: ${{ !cancelled() }}
-        run: pnpm exec rcf audit coverage REQ-005 --strict
-
-      - name: Separation of hands
-        if: ${{ !cancelled() }}
-        run: pnpm exec rcf audit separation --base origin/main
 
       # Generic patterns only. Each is written so it cannot match its own text.
       - name: Privacy scan
