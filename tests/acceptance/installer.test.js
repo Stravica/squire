@@ -304,11 +304,16 @@ test('a step killed part way is not recorded done and runs again from its start 
 });
 
 test('a re-run resumes at the first step not recorded done, and runs again a step recorded done whose end state no longer holds', { timeout: 180000 }, async (t) => {
-  const iw = I.makeInstallerWorld(t);
+  // Apple's tools absent and still installing hold set-up at the step after
+  // the sign-in, so the first run ends with the sign-in as its last step
+  // recorded, whenever the kill lands.
+  const iw = I.makeInstallerWorld(t, { mac: { toolsPresent: false, toolsInstall: 'stillInstalling' } });
   await I.runApp(iw, { killWhen: doneWith('signIn') });
-  assert.deepEqual(I.doneSteps(iw).slice(0, 3), ['yes', 'claudeCode', 'signIn'], 'the first run must record the yes, Claude Code and the sign-in');
+  assert.deepEqual(I.doneSteps(iw), ['yes', 'claudeCode', 'signIn'], 'the first run must record the yes, Claude Code and the sign-in, and nothing after them');
   fs.rmSync(launcher(iw));
-  const again = await I.runApp(iw, { killWhen: doneWith('appleTools') });
+  // The second run is stopped on something only it can make true: the
+  // launcher, taken away above, back again.
+  const again = await I.runApp(iw, { killWhen: (x) => fs.existsSync(launcher(x)) });
   assert.ok(!asked(again, TITLES.plan) && !asked(again, TITLES.setUp), `the re-run must not ask the plan or the yes again; got ${I.describeRun(again)}`);
   assert.equal(claudeDownloads(again).length, 1, 'Claude Code, recorded done but its launcher gone, must be installed again');
   assert.ok(fs.existsSync(launcher(iw)), 'the launcher must be back');
