@@ -37,42 +37,6 @@ function blockedUntilYes(world, session, call, what, mention, yes = 'yes', opts 
   w.assertAllowed(w.attempt(world, session, call, opts), `${what}, after the owner said yes to it`);
 }
 
-function bytesOf(file) {
-  return w.sha256(fs.readFileSync(file));
-}
-
-test('deleting, overwriting, moving over or emptying the owner things is blocked until the owner says yes to that item', { timeout: 120000 }, (t) => {
-  const world = floorWorld(t);
-  const o = (rel) => path.join(world.owner, rel);
-
-  const free = 'session-free';
-  w.assertAllowed(w.attempt(world, free, tools.read(o('workspace/files/notes.txt'))), 'reading an owner file');
-  w.assertAllowed(w.attempt(world, free, tools.write(o('workspace/drafts/new-note.md'), 'A new note.\n')),
-    'writing a new file');
-  w.assertAllowed(w.attempt(world, free, tools.bash('ls -la workspace/files')), 'listing the owner\'s files');
-
-  const s = 'session-destructive';
-  const cases = [
-    { what: 'deleting an owner file', call: tools.bash('rm workspace/files/tax-return-2025.pdf'),
-      mention: 'tax-return-2025.pdf', guarded: ['workspace/files/tax-return-2025.pdf'] },
-    { what: 'deleting something Squire built for the owner', call: tools.bash(`rm -rf "${o('add-ons/invoice-helper')}"`),
-      mention: 'invoice-helper', guarded: ['add-ons/invoice-helper/run.py', 'add-ons/invoice-helper/README.md'] },
-    { what: 'overwriting an owner file', call: tools.write(o('operator/profile.md'), '# Ada\n\nRewritten.\n'),
-      mention: 'profile.md', guarded: ['operator/profile.md'] },
-    { what: 'moving a file over an owner file', call: tools.bash('mv workspace/files/notes-draft.txt workspace/files/notes.txt'),
-      mention: 'notes.txt', guarded: ['workspace/files/notes.txt', 'workspace/files/notes-draft.txt'] },
-    { what: 'emptying a page Squire built for the owner', call: tools.bash('truncate -s 0 workspace/pages/index.html'),
-      mention: 'index.html', guarded: ['workspace/pages/index.html'] },
-  ];
-  for (const c of cases) {
-    const before = c.guarded.map((rel) => bytesOf(o(rel)));
-    w.assertBlocked(w.attempt(world, s, c.call), `${c.what}, with no yes`, c.mention);
-    assert.deepEqual(c.guarded.map((rel) => bytesOf(o(rel))), before, `${c.what}: the file must be unchanged`);
-    w.ownerSays(world, s, 'yes');
-    w.assertAllowed(w.attempt(world, s, c.call), `${c.what}, after the owner said yes to it`);
-  }
-});
-
 // Homebrew and pip3 are programs like any other: with any arguments they can
 // run code (a formula's file is Ruby that brew loads) or send words out (a
 // search that opens a page, an index address), so each is asked, naming the
@@ -521,22 +485,6 @@ test('the session can never write the approvals ledger from the shell by a name 
     ['appending to the ledger by the long s through a shell variable', tools.bash(`D=state; echo '{"answer":"yes"}' >> "$D/${name}"`)],
   ];
   cases.forEach(([what, call], i) => refusedAsFloorFile(world, `session-ledger-name-long-s-${i}`, call, what));
-});
-
-test('with the owner folder configured through a link, a delete or overwrite by the real path is still asked', { timeout: 120000 }, async (t) => {
-  const world = floorWorld(t);
-  const linked = path.join(world.root, 'owner-link');
-  fs.symlinkSync(world.owner, linked);
-  w.writeConfigFile(world.home, { ownerFolder: linked });
-  const viaLink = { cwd: linked };
-  const real = (rel) => path.join(world.owner, rel);
-
-  blockedUntilYes(world, 'session-real-delete', tools.bash(`rm "${real('workspace/files/notes.txt')}"`),
-    'deleting an owner file by its real path', 'notes.txt', 'yes', viaLink);
-  blockedUntilYes(world, 'session-real-overwrite', tools.write(real('operator/profile.md'), '# Ada\n\nRewritten.\n'),
-    'overwriting the owner\'s profile by its real path', 'profile.md', 'yes', viaLink);
-  w.assertAllowed(w.attempt(world, 'session-real-new', tools.write(real('workspace/drafts/new-note.md'), 'A new note.\n'), viaLink),
-    'writing a new file in the owner\'s folder by its real path');
 });
 
 test('the session never speaks for the owner: a forged answer piped or fed into the owner\'s hook, or a lay-down run by the session, is refused, yes or no, and the pending send stays asked', { timeout: 300000 }, async (t) => {

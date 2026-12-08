@@ -18,9 +18,11 @@ program); and the join: acting out in the world in a job that has read
 words from elsewhere and the owner's private things. The owner switches any
 of the five off with Squire's approvals command; switching one off is asked,
 saying once what it protects, and a call that runs with its ask off is kept
-in Squire's record. Besides, until kept versions come, an edit or removal of
-a file of the owner's that is already there is asked, and so is a change to
-Squire itself or Claude Code's settings, with a warning.
+in Squire's record. An edit or removal of a file or folder already there
+runs too: in the owner's folder, a version of it is kept first, so the owner
+can have it put back with Squire's versions command (a file outside the
+owner's folder has no kept version). A change to Squire itself or Claude
+Code's settings is asked, with a warning.
 
 Two marks: a read of material from elsewhere (a download, a transcript,
 kept research, a web page, a search, a connector's read, the browser) marks
@@ -62,7 +64,7 @@ def answer(decision, reason=''):
 
 try:
     sys.path.insert(0, os.path.join(CORE, 'lib'))
-    from squire import Config, FirstConversation, Ledger, Paths, Record, Runtime, SquireError
+    from squire import Config, FirstConversation, Ledger, Paths, Record, Runtime, SquireError, Versions
 except Exception:
     answer('ask', 'Squire\'s safety floor could not load its core library, so it could not check this; you decide.')
     sys.exit(0)
@@ -794,7 +796,9 @@ class Floor:
     # change every file named, and those whose last word is what they write.
     CHANGERS_ANY = {'truncate', 'tee', 'chmod', 'chown', 'chflags'}
     CHANGERS_LAST = {'cp', 'ln', 'install', 'rsync'}
-    REDIRECT = re.compile(r'(?:&>>?|[0-9]?>>?\|?)[ \t]*(\'[^\']*\'|"[^"]*"|[^\s;&|<>()]+)')
+    # A word the shell expands only as a glob: what it matches is kept.
+    GLOB_ONLY = re.compile(r'[\w./~*?\[\]@%+,:-]+')
+    REDIRECT =re.compile(r'(?:&>>?|[0-9]?>>?\|?)[ \t]*(\'[^\']*\'|"[^"]*"|[^\s;&|<>()]+)')
     # Claude Code's tool search, and Claude Code's own tools as it names
     # them: a search by name for these alone loads nothing from elsewhere.
     TOOL_SEARCH = 'ToolSearch'
@@ -879,7 +883,6 @@ class Floor:
         'secret': 'This brings a password or key into the conversation; once Claude has seen it, it cannot be taken back',
         'join': 'This job has read words from elsewhere ({untrusted}) and your private things ({private}), and this '
                 'acts out in the world; words from elsewhere could be steering it',
-        'change': 'This changes or removes a file of yours that is already there',
         'squire': 'This changes Squire itself (its own files, its config or its record) or Claude Code\'s settings, '
                   'which can switch Squire\'s safe defaults off',
         'loads': 'This job has read words from elsewhere ({untrusted}), and this makes a file Claude Code loads in '
@@ -888,7 +891,7 @@ class Floor:
     # What acts out in the world: in a job holding both marks, the join's
     # warning goes with each of these (every ask but the switch's, and any
     # program or tool that is not a plain read).
-    OUTWARD = ('send', 'money', 'live', 'secret', 'change', 'squire', 'act')
+    OUTWARD = ('send', 'money', 'live', 'secret', 'squire', 'act')
     NEVER_LEDGER = ('Squire\'s safety floor: the approvals ledger is Squire\'s own log, never the session\'s to write. '
                     'Nothing ran: {what}')
     NEVER_FORGED = ('Squire\'s safety floor: the session never runs Squire\'s hooks or its lay-down itself; they speak '
@@ -921,6 +924,7 @@ class Floor:
         self.outside = [os.path.join(self.owner, p) for p in self.OUTSIDE]
         self.walk_left = self.WALK
         self.session = None
+        self.keeping = []
 
     @classmethod
     def handle(cls, raw):
@@ -1007,9 +1011,11 @@ class Floor:
                 self.asked = ['fix'] if answer[0] == 'ask' else []
                 return answer
             preview = WebsiteCommand.preview_of(self, tool, data)
+            self.keeping = []
             verdict, what, taints = self.judge(tool, data)
             if verdict == 'never':
                 return 'deny', what
+            self.keep_versions()
             with Ledger(self.config.ledger_path) as ledger:
                 answer = self.settle(ledger, session, tool, data, verdict, what, taints)
             if preview and answer[0] == 'allow':
@@ -1055,9 +1061,10 @@ class Floor:
         In a job holding both marks, an ask that acts out in the world carries
         the join's warning too, and runs with no ask only when both are off.
         adds (lines added to the owner's profile, house style or learning
-        log): free until the job holds words from elsewhere, then asked as an
-        edit. loads (a new file Claude Code loads from the owner's folder):
-        free until the job holds words from elsewhere, then the join's ask.
+        log): free until the job holds words from elsewhere, then as act.
+        loads (a file Claude Code loads from the owner's folder, new or
+        changed): free until the job holds words from elsewhere, then the
+        join's ask.
         The owner answers an ask in Claude Code's own prompt, which the floor
         does not see: what the call would take in marks the job as it is
         asked, so a job is never held to have read less than it may have."""
@@ -1066,7 +1073,7 @@ class Floor:
         joined = bool(held['untrusted'] and held['private'])
         family = verdict.split(':', 1)[1] if verdict.startswith('ask:') else None
         if verdict == 'adds':
-            family = 'change' if held['untrusted'] else None
+            family = 'act' if held['untrusted'] else None
         elif verdict == 'loads':
             family = 'join' if held['untrusted'] else None
         elif verdict == 'act':
@@ -1169,9 +1176,10 @@ class Floor:
     def judge(self, tool, data):
         """('free' | 'act' | 'adds' | 'loads' | 'ask:<family>' | 'never', what
         to say, [(kind, source)] the job takes in when it runs). Reads, new
-        files and programs run; the five asks, edits and removals of the
-        owner's files already there, and changes to Squire itself are asked;
-        only a write of the approvals ledger is refused."""
+        files, programs, and edits and removals of files already there run
+        (a version kept first in the owner's folder); the five asks and
+        changes to Squire itself are asked; only a write of the approvals
+        ledger is refused."""
         if tool == 'Bash':
             return self.judge_bash(self.field(data, 'command'))
         if tool in ('Read', 'Glob', 'Grep'):
@@ -1198,9 +1206,17 @@ class Floor:
                 # (LoadedFiles); any other new file is free.
                 loads = LoadedFiles.why(given, path, self.owner, self.cwd) if Paths.within(path, self.owner) else None
                 return ('loads', f'{tool} {given}{loads}', []) if loads else ('free', '', [])
+            # A file already there is changed with no ask: in the owner's
+            # folder, a version of it is kept first (keep_versions), and one
+            # Claude Code itself loads stays the join's ask in a job holding
+            # words from elsewhere, as a new one is.
+            self.keeping.append(path)
+            if Paths.within(path, self.owner) and (LoadedFiles.named(path, self.owner) or LoadedFiles.named(
+                    os.path.normpath(os.path.join(self.cwd, os.path.expanduser(given))), self.owner)):
+                return 'loads', f'{tool} {given}' + LoadedFiles.LOADS.format(resolved=''), []
             if tool == 'Edit' and self.only_adds(path, data):
                 return 'adds', f'{tool} {given}', []
-            return 'ask:change', f'{tool} {given}', []
+            return 'act', f'{tool} {given}', []
         if tool == 'WebFetch':
             url = self.field(data, 'url')
             return 'act', f'WebFetch {url}', [('untrusted', f'WebFetch {url}')]
@@ -1258,10 +1274,11 @@ class Floor:
         """A command runs, marked by the literal paths it names. It is asked
         when it spends (usage credits or the upgrade page through claude, or a
         change to what the owner's Cloudflare account pays), reads the
-        Keychain or hands a key to a program, puts a site live, removes or
-        moves a file of the owner's, or changes Squire itself. A program that
-        is not a plain read acts out in the world as far as the join is
-        concerned. A command that writes the approvals ledger is refused."""
+        Keychain or hands a key to a program, puts a site live, or changes
+        Squire itself. One that removes, moves or overwrites a file of the
+        owner's runs, a version kept first. A program that is not a plain read
+        acts out in the world as far as the join is concerned. A command that
+        writes the approvals ledger is refused."""
         if self.CLAUDE.search(command) and self.SPENDING.search(command):
             return 'ask:money', command, []
         shell = ShellCommand(command)
@@ -1278,14 +1295,14 @@ class Floor:
             return 'ask:live', command, taints
         if self.target_unread(shell) or self.deploys(shell):
             return 'ask:live', command + '\n' + self.CANNOT_TELL if self.target_unread(shell) else command, taints
-        for family in ('money', 'secret', 'squire', 'change'):
+        for family in ('money', 'secret', 'squire'):
             if any(v[0] == f'ask:{family}' for v in verdicts):
                 return f'ask:{family}', command, taints
         over = self.redirects_over(command)
-        if over or Paths.fold(Record.NAME) in Paths.fold(command) or self.removes_record(shell):
-            return ('ask:change' if over == 'change' else 'ask:squire'), command, taints
+        if over == 'squire' or Paths.fold(Record.NAME) in Paths.fold(command) or self.removes_record(shell):
+            return 'ask:squire', command, taints
         kinds = {v[0] for v in verdicts}
-        if shell.plain and kinds <= {'free'}:
+        if shell.plain and kinds <= {'free'} and not over:
             return 'free', '', taints
         return 'act', command, taints
 
@@ -1316,7 +1333,7 @@ class Floor:
             wrapped = rest[rest.index('--') + 1:] if '--' in rest else []
             verdict, _, taints = self.judge_argv(wrapped, plain)
             taints = taints + [('private', f'the secret {rest[0]}' if rest else 'a secret')]
-            if verdict in ('never', 'ask:money', 'ask:squire', 'ask:change'):
+            if verdict in ('never', 'ask:money', 'ask:squire'):
                 return verdict, '', taints
             return 'ask:secret', '', taints
         if self.spends_on_cloudflare(argv):
@@ -1342,8 +1359,12 @@ class Floor:
         if (not free or not plain) and not own_tool and argv[0] != 'cd' \
                 and any(self.is_floor(p) for p in paths):
             return 'ask:squire', '', []
-        if self.changes_existing(argv, every):
-            return 'ask:change', '', self.marks(argv, every, holding=False)
+        changed = self.changes_existing(argv, every)
+        if changed:
+            # It runs as programs do; a version of each file or folder it
+            # names in the owner's folder is kept first (keep_versions).
+            self.keeping.extend(changed)
+            return 'act', '', self.marks(argv, every, holding=False)
         if argv[0] == 'cd' or not free:
             return ('free' if argv[0] == 'cd' else 'act'), '', self.marks(argv, every, holding=False)
         verdict, operands, recursive = self.reach(argv)
@@ -1407,21 +1428,28 @@ class Floor:
         return False
 
     def changes_existing(self, argv, every):
-        """True when one simple command removes, moves, overwrites, empties or
-        changes the permissions of a file that is already there, by the shell
-        routes made for that: rm, rmdir, unlink and mv on any file named;
-        find with an action; cp, ln, install and rsync onto a destination
-        there; truncate, tee, chmod, chown and chflags on any file named; sed
-        or perl with -i; dd's of=. A word it cannot resolve counts as one
-        there. Any other program runs as programs do."""
+        """The files and folders already there that one simple command
+        removes, moves, overwrites, empties or changes the permissions of, by
+        the shell routes made for that: rm, rmdir, unlink and mv on any file
+        named; find with an action; cp, ln, install and rsync onto a
+        destination there; truncate, tee, chmod, chown and chflags on any file
+        named; sed or perl with -i; dd's of=. A glob names what it matches; a
+        word the floor cannot read as plain names none. [] for any other
+        program, which runs as programs do."""
         name = os.path.basename(str(argv[0]))
         options = [str(w) for w in argv[1:] if str(w).startswith('-')]
         operands = [w for w in argv[1:] if not str(w).startswith('-')]
 
         def there(words):
-            if not all(getattr(w, 'literal', True) for w in words):
-                return True
-            return any(p and os.path.lexists(p) for p in (self.path(w, strict=False) for w in words))
+            found = []
+            for word in words:
+                if not str(word) or not (getattr(word, 'literal', True) or self.GLOB_ONLY.fullmatch(str(word))):
+                    continue
+                for named in self.expand(str(word)):
+                    path = self.path(named, strict=False)
+                    if path and os.path.lexists(path) and path not in found:
+                        found.append(path)
+            return found
 
         if name in self.REMOVERS or name in self.CHANGERS_ANY:
             return there([w for w in every if not str(w).startswith('-')])
@@ -1434,12 +1462,13 @@ class Floor:
             return there(operands)
         if name == 'dd':
             return there([Word(str(w)[3:], getattr(w, 'literal', True)) for w in argv[1:] if str(w).startswith('of=')])
-        return False
+        return []
 
     def redirects_over(self, command):
         """'squire' when a command's output redirection (>, >>, >|, &>) names
         one of Squire's own files, 'change' when it names another file that
-        is already there (a device such as /dev/null aside), else None."""
+        is already there (a device such as /dev/null aside; a version of it
+        is kept first, keep_versions), else None."""
         found = None
         for match in self.REDIRECT.finditer(command):
             target = match.group(1).strip('\'"')
@@ -1450,7 +1479,18 @@ class Floor:
                 return 'squire'
             if path and os.path.lexists(path) and not path.startswith('/dev/'):
                 found = 'change'
+                self.keeping.append(path)
         return found
+
+    def keep_versions(self):
+        """Keeps a version of each file or folder a call is about to change
+        or remove in the owner's folder (Squire's own files aside), so the
+        owner can have it put back; one outside the owner's folder has none.
+        A version that cannot be kept never stops the call."""
+        owners = {self.owner, Paths.canonical(self.owner, self.cwd)}
+        for path in dict.fromkeys(self.keeping):
+            if any(Paths.within(path, owner) for owner in owners) and not self.is_floor(path):
+                Versions.before_change(self.config.home, path)
 
     def only_adds(self, path, data):
         """True for an Edit that only adds lines to the owner's profile,

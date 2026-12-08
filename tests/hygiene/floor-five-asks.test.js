@@ -110,27 +110,6 @@ test('the approvals command keeps each switch in Squire\'s config, the rest of t
   assert.deepEqual(config().asksOff, ['join']);
 });
 
-test('a change to a file of the owner\'s that is already there is asked by Edit, Write and the shell\'s own routes; a new file is free', { timeout: 120000 }, (t) => {
-  const it = world(t);
-  const o = (rel) => path.join(it.owner, rel);
-  w.assertAllowed(w.attempt(it, fresh(), tools.write(o('workspace/drafts/brand-new.md'), 'New.\n')), 'a new file');
-  for (const [what, call] of [
-    ['an Edit', tools.edit(o('workspace/files/notes.txt'), 'flour', 'sugar')],
-    ['a Write over a file', tools.write(o('workspace/files/notes.txt'), 'gone\n')],
-    ['rm', tools.bash('rm workspace/files/notes.txt')],
-    ['truncate', tools.bash('truncate -s 0 workspace/files/notes.txt')],
-    ['cp over a file', tools.bash('cp workspace/drafts/brand-new.md workspace/files/notes.txt')],
-    ['a shell > over a file', tools.bash("echo 'gone' > workspace/files/notes.txt")],
-    ['sed -i', tools.bash("sed -i '' 's/a/b/' workspace/files/notes.txt")],
-    ['chmod', tools.bash('chmod 000 workspace/files/notes.txt')],
-    ['dd over a file', tools.bash('dd if=/dev/zero of=workspace/files/notes.txt bs=1 count=4 conv=notrunc')],
-  ]) {
-    asked(it, fresh(), call, what, /This changes or removes a file of yours that is already there/);
-  }
-  w.assertAllowed(w.attempt(it, fresh(), tools.bash("echo 'new' > workspace/drafts/another-new.md")), 'a shell > into a new file');
-  w.assertAllowed(w.attempt(it, fresh(), tools.bash('ls workspace 2>/dev/null')), 'error output thrown away');
-});
-
 test('the approvals ledger is never the session\'s, by any tool, even after a yes; Squire itself and Claude Code\'s settings are asked with their warning', { timeout: 120000 }, (t) => {
   const it = world(t);
   const ledger = w.ledgerOf(it);

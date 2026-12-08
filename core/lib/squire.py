@@ -10,12 +10,14 @@ Standard library only; run by /usr/bin/python3.
 
 import calendar
 import fcntl
+import filecmp
 import hashlib
 import json
 import math
 import os
 import pwd
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -905,6 +907,221 @@ class Records:
             os.fsync(fd)
         finally:
             os.close(fd)
+
+
+class Versions:
+    """Versions of a folder or a file, kept on this Mac only in the Squire
+    home: versions/<key>/<number> is each copy, one place for each path, and
+    kept.json records each version's number, when it was kept and why, and
+    the version the path was last left as. Squire's versions command keeps,
+    lists and puts back versions on request; the safety floor keeps one by
+    itself before Squire's Claude changes or removes a file or folder in the
+    owner's folder (before_change). Putting one back first keeps any change
+    made since, so it never loses work, and every version kept stays."""
+
+    PLACE = 'versions'
+    RECORD = 'kept.json'
+    LOCK = '.lock'
+    BEFORE_CHANGE = 'kept before a change'
+    ON_THE_WAY = 'kept before going back to version '
+    # What the floor keeps by itself: a file or folder up to these sizes, and
+    # the newest of the versions it kept before a change, for each path.
+    MOST_BYTES = 100 * 1024 * 1024
+    MOST_FILES = 10000
+    MOST_KEPT = 20
+
+    class Refused(Exception):
+        """A reason the versions command changed nothing, in words the owner
+        can act on."""
+
+    def __init__(self, home, path):
+        self.path = os.path.realpath(os.path.abspath(os.path.expanduser(path)))
+        key = hashlib.sha256(self.path.encode('utf-8')).hexdigest()[:24]
+        self.place = os.path.join(home, self.PLACE, key)
+        self.record = self.read()
+        if not os.path.lexists(self.path) and not self.numbers():
+            raise self.Refused(f'there is nothing at {path}, and no version of it is kept')
+
+    def read(self):
+        """The record, or a fresh one when nothing is kept yet."""
+        try:
+            with open(os.path.join(self.place, self.RECORD), encoding='utf-8') as f:
+                record = json.load(f)
+        except FileNotFoundError:
+            return {'path': self.path, 'versions': [], 'current': None}
+        except (OSError, ValueError):
+            raise SquireError(f'the record of versions in {self.place} cannot be read')
+        if not isinstance(record, dict) or not isinstance(record.get('versions'), list) \
+                or not all(isinstance(v, dict) and isinstance(v.get('number'), int) for v in record['versions']):
+            raise SquireError(f'the record of versions in {self.place} is not one Squire wrote')
+        return record
+
+    def write(self):
+        Records.write(os.path.join(self.place, self.RECORD), self.record)
+
+    def locked(self):
+        """The place's lock, held while a version is kept or put back, so two
+        calls at once never take the same number."""
+        os.makedirs(self.place, mode=0o700, exist_ok=True)
+        fd = os.open(os.path.join(self.place, self.LOCK), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        self.record = self.read()
+        return fd
+
+    def numbers(self):
+        return [v['number'] for v in self.record['versions']]
+
+    def copy_of(self, number):
+        return os.path.join(self.place, str(number))
+
+    def keep(self, why='kept'):
+        """Keeps the path as it is now as the next version; its number."""
+        if not os.path.lexists(self.path):
+            raise self.Refused(f'there is nothing at {self.path} to keep')
+        fd = self.locked()
+        try:
+            number = max(self.numbers(), default=0) + 1
+            staged = tempfile.mkdtemp(prefix='.keeping-', dir=self.place)
+            try:
+                copy_entry(self.path, os.path.join(staged, 'copy'))
+                os.rename(os.path.join(staged, 'copy'), self.copy_of(number))
+            finally:
+                shutil.rmtree(staged, ignore_errors=True)
+            self.record['versions'].append({'number': number, 'at': time.time(), 'why': why})
+            self.record['current'] = number
+            self.prune()
+            self.write()
+            return number
+        finally:
+            os.close(fd)
+
+    def prune(self):
+        """Lets go of the oldest versions the floor kept before a change, past
+        the newest MOST_KEPT; versions kept on request all stay."""
+        auto = [v for v in self.record['versions'] if v.get('why') == self.BEFORE_CHANGE]
+        for v in auto[:-self.MOST_KEPT]:
+            remove_entry(self.copy_of(v['number']))
+            self.record['versions'].remove(v)
+
+    def changed(self):
+        """True when the path differs from the version it was last left as
+        (or, with none recorded, the newest version)."""
+        current = self.record.get('current')
+        if current not in self.numbers():
+            current = max(self.numbers(), default=None)
+        return current is None or not same_entry(self.path, self.copy_of(current))
+
+    def newest(self):
+        """The version "put it back" brings: the newest version, other than
+        one kept on the way back, that differs from the path as it is now."""
+        for v in reversed(self.record['versions']):
+            if not str(v.get('why', '')).startswith(self.ON_THE_WAY) \
+                    and not same_entry(self.path, self.copy_of(v['number'])):
+                return v['number']
+        raise self.Refused(f'{self.path} is already as every version kept before it changed; list shows them all')
+
+    def back(self, number=None):
+        """Leaves the path as that version was (with no number, the newest
+        that differs from it now), first keeping any change since it was last
+        kept or put back. (the version put back, the version kept on the way
+        or None)."""
+        number = self.newest() if number is None else number
+        if number not in self.numbers() or not os.path.lexists(self.copy_of(number)):
+            raise self.Refused(f'version {number} of {self.path} was not kept; the versions kept are '
+                               + (', '.join(str(n) for n in self.numbers()) or 'none yet'))
+        kept = self.keep(f'{self.ON_THE_WAY}{number}') if os.path.lexists(self.path) and self.changed() else None
+        fd = self.locked()
+        try:
+            parent = os.path.dirname(self.path)
+            os.makedirs(parent, exist_ok=True)
+            staged = tempfile.mkdtemp(prefix='.squire-version-', dir=parent)
+            old = os.path.join(staged, 'was')
+            try:
+                copy_entry(self.copy_of(number), os.path.join(staged, 'now'))
+                there = os.path.lexists(self.path)
+                if there:
+                    os.rename(self.path, old)
+                try:
+                    os.rename(os.path.join(staged, 'now'), self.path)
+                except OSError:
+                    if there:
+                        os.rename(old, self.path)
+                    raise
+            finally:
+                shutil.rmtree(staged, ignore_errors=True)
+            self.record['current'] = number
+            self.write()
+        finally:
+            os.close(fd)
+        return number, kept
+
+    @classmethod
+    def small_enough(cls, path):
+        """True when a file or folder is small enough for the floor to keep a
+        version of it by itself."""
+        if os.path.islink(path) or not os.path.isdir(path):
+            try:
+                return os.lstat(path).st_size <= cls.MOST_BYTES
+            except OSError:
+                return False
+        total = count = 0
+        for folder, folders, files in os.walk(path):
+            for name in folders + files:
+                count += 1
+                try:
+                    total += os.lstat(os.path.join(folder, name)).st_size
+                except OSError:
+                    return False
+                if count > cls.MOST_FILES or total > cls.MOST_BYTES:
+                    return False
+        return True
+
+    @classmethod
+    def before_change(cls, home, path):
+        """The floor's keep, before a call that changes or removes the path:
+        the version's number, or None when none was kept (nothing there, too
+        big, unchanged since the version last kept, or not copied). Never
+        raises: a version that cannot be kept never stops the call."""
+        try:
+            if not os.path.lexists(path) or not cls.small_enough(path):
+                return None
+            versions = cls(home, path)
+            if versions.numbers() and not versions.changed():
+                return None
+            return versions.keep(cls.BEFORE_CHANGE)
+        except Exception:  # noqa: BLE001 - keeping a version never stops a call
+            return None
+
+
+def copy_entry(source, target):
+    """Copies a file, a link (as a link) or a folder (its links as links)."""
+    if os.path.isdir(source) and not os.path.islink(source):
+        shutil.copytree(source, target, symlinks=True)
+    else:
+        shutil.copy2(source, target, follow_symlinks=False)
+
+
+def remove_entry(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path, ignore_errors=True)
+    elif os.path.lexists(path):
+        os.unlink(path)
+
+
+def same_entry(a, b):
+    """True when two paths hold the same kind of entry with the same bytes,
+    link targets or tree, all the way down."""
+    if os.path.islink(a) or os.path.islink(b):
+        return os.path.islink(a) and os.path.islink(b) and os.readlink(a) == os.readlink(b)
+    if os.path.isdir(a) or os.path.isdir(b):
+        if not (os.path.isdir(a) and os.path.isdir(b)):
+            return False
+        try:
+            names_a, names_b = sorted(os.listdir(a)), sorted(os.listdir(b))
+        except OSError:
+            return False
+        return names_a == names_b and all(same_entry(os.path.join(a, n), os.path.join(b, n)) for n in names_a)
+    return os.path.isfile(a) and os.path.isfile(b) and filecmp.cmp(a, b, shallow=False)
 
 
 class Version:
