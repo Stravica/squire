@@ -568,6 +568,9 @@ class SetUp:
             config = config if isinstance(config, dict) else {}
             config['ownerFolder'] = self.owner
             config.setdefault('backupFolder', os.path.join(self.user_home, self.DEFAULT_BACKUP))
+            # The owner's login Keychain, named for Squire's own items; nothing
+            # is stored in it until a feature needs a key and the owner gives it.
+            config.setdefault('keychain', os.path.join(self.user_home, 'Library', 'Keychains', 'login.keychain-db'))
             self.write_json(config_file, config)
         except OSError as e:
             raise Paused(f'Squire could not write its folder ~/Squire or its settings ({e.strerror or type(e).__name__}). '

@@ -3,6 +3,7 @@ Keychain, are fetched at the moment a tool needs them, and are never shown.
 
     secret.py run <name> --as <VAR> -- <command> [args...]
     secret.py set <name>        (the secret on stdin, one line)
+    secret.py ask <name> <what it is for>
 
 run fetches the secret <name> from the Keychain that squire.json names and
 runs the command with the secret in the environment variable <VAR>, passing
@@ -11,6 +12,16 @@ four of its characters in a row. When the
 Keychain is not set up, locked, missing or lacks the secret, it stops,
 says what to do and runs nothing. A secret is a generic password item with
 service "squire" and the secret's name as its account.
+
+ask is how a key reaches Squire when a feature needs one: a Squire window on
+the owner's Mac, with a hidden field, says what the key is for; what the
+owner types or pastes there goes straight into the Keychain and is never
+shown, printed or put in the chat. Nothing is stored until the owner gives
+a key there.
+
+Squire finds its own items by name: each name it stores is kept in
+runtime/secret-names.json in the Squire home (names only), and Squire never
+lists the Keychain.
 """
 
 import base64
@@ -31,15 +42,23 @@ class SecretHelper:
     PIECE = 4
     NO_SUCH_KEYCHAIN = -25294
     ITEM_NOT_FOUND = 44
-    USAGE = 'use: secret.py run <name> --as <VAR> -- <command> [args...], or secret.py set <name> with the secret on stdin'
+    USAGE = ('use: secret.py run <name> --as <VAR> -- <command> [args...], secret.py set <name> with the secret on '
+             'stdin, or secret.py ask <name> <what it is for>')
+    # The names Squire keeps items under (never their values), so Squire finds
+    # its own items by name; the two of website set-up are always among them.
+    NAMES = 'secret-names.json'
+    KNOWN = ('cloudflare-set-up', 'cloudflare-deploy')
+    NAME = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')
+    WINDOW_WITHIN = 900
 
     def __init__(self, config):
         from squire import SquireError
 
         if not config.keychain:
             raise SquireError(f'Squire\'s Keychain is not set up: {config.path} names no keychain. '
-                              'Finish setting up Squire so it names the owner\'s Keychain, then try again')
+                              'Open Squire\'s installer once so it names your login Keychain, then try again')
         self.keychain = config.keychain
+        self.home = getattr(config, 'home', None)
 
     @classmethod
     def main(cls, argv, stdin):
@@ -52,6 +71,11 @@ class SecretHelper:
                     raise SquireError('set takes only the secret\'s name: the secret itself goes on stdin, '
                                       'never on the command line. Nothing was stored')
                 return cls(Config()).set(argv[1], stdin)
+            if argv[:1] == ['ask']:
+                if len(argv) != 3 or not cls.NAME.fullmatch(argv[1]) or not argv[2].strip():
+                    raise SquireError('ask takes the key\'s name and what it is for: secret.py ask <name> <what it is '
+                                      'for>. The key itself is typed in Squire\'s window, never on the command line')
+                return cls(Config()).ask(argv[1], argv[2])
             if argv[:1] == ['run'] and len(argv) >= 6 and argv[1] and argv[2] == '--as' \
                     and argv[3].isidentifier() and argv[4] == '--':
                 return cls(Config()).run(argv[1], argv[3], argv[5:])
@@ -85,13 +109,88 @@ class SecretHelper:
         if not value:
             raise SquireError('no secret was given on stdin, and an empty line is not a secret. Nothing was stored')
         self.check('Nothing was stored')
+        self.store(name, value)
+        print(f'Stored the secret {name} in the Keychain.')
+        return 0
+
+    def store(self, name, value):
+        from squire import SquireError
+
         done = subprocess.run([SECURITY, 'add-generic-password', '-U', '-s', self.SERVICE, '-a', name, '-w', value, self.keychain],
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
         if done.returncode != 0:
             raise SquireError(f'the Keychain {self.keychain} did not store the secret {name} '
                               f'(security exited {done.returncode}). Nothing was stored')
-        print(f'Stored the secret {name} in the Keychain.')
+        self.remember(name)
+
+    def ask(self, name, purpose):
+        """The key taken in a Squire window with a hidden field and stored;
+        its value is never printed. Exit 0 stored, 1 not given."""
+        from squire import SquireError
+
+        self.check('No window was shown and nothing was stored')
+        value = self.window(name, purpose)
+        if not value:
+            print('No key was given in Squire\'s window, so nothing was stored. Ask again when you have it.')
+            return 1
+        self.store(name, value)
+        print(f'Your key for {purpose} is in your Mac\'s Keychain as {name}; it was never shown here.')
         return 0
+
+    @classmethod
+    def window_args(cls, name, purpose):
+        """osascript's words for the key window: the key is typed into the
+        window's hidden field and comes back on osascript's output, never on
+        any command line."""
+        from squire import System
+
+        text = (f'Squire needs {purpose}.\n\nType or paste it here. It goes straight into your Mac\'s Keychain as '
+                f'"{name}": Claude never sees it and it never goes in the chat.')
+        lines = ['on run argv', 'activate',
+                 'set r to display dialog (item 2 of argv) with title (item 1 of argv) default answer "" '
+                 'with hidden answer buttons {"Cancel", "Keep it"} default button "Keep it" cancel button "Cancel"',
+                 'return text returned of r', 'end run']
+        args = [System.command('/usr/bin/osascript')]
+        for line in lines:
+            args += ['-e', line]
+        return args + ['Squire: a key', text]
+
+    def window(self, name, purpose):
+        """The key typed in the window, as bytes; None when the window was
+        cancelled, could not be shown or came back empty."""
+        from squire import System
+
+        try:
+            shown = subprocess.run(self.window_args(name, purpose), cwd='/', env=System.env(), stdin=subprocess.DEVNULL,
+                                   capture_output=True, timeout=self.WINDOW_WITHIN)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        value = shown.stdout[:-1] if shown.stdout.endswith(b'\n') else shown.stdout
+        return value if shown.returncode == 0 and value else None
+
+    def remember(self, name):
+        """The name kept among Squire's own items (never its value)."""
+        if not self.home:
+            return
+        try:
+            from squire import Runtime
+            Runtime.update(self.home, self.NAMES, lambda old: None if name in self.listed(old) else
+                           {'names': self.listed(old) + [name]})
+        except Exception:  # noqa: BLE001 - the name list helps the record hide values; a miss never stops a store
+            pass
+
+    @staticmethod
+    def listed(record):
+        names = record.get('names') if isinstance(record, dict) else None
+        return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
+
+    @classmethod
+    def names(cls, home):
+        """Squire's own item names: those it kept, and the known ones."""
+        from squire import Runtime
+
+        kept = cls.listed(Runtime.read(home, cls.NAMES)) if home else []
+        return list(dict.fromkeys(list(cls.KNOWN) + kept))
 
     def check(self, outcome):
         """Stops, with directions, unless the Keychain is there and unlocked.
@@ -121,8 +220,8 @@ class SecretHelper:
         done = subprocess.run([SECURITY, 'find-generic-password', '-s', self.SERVICE, '-a', name, '-w', self.keychain],
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
         if done.returncode == self.ITEM_NOT_FOUND:
-            raise SquireError(f'the Keychain has no secret called {name}. The owner can store it with '
-                              f'"secret.py set {name}", the secret on stdin. Nothing was run')
+            raise SquireError(f'the Keychain has no secret called {name}. Squire takes it in its own window: '
+                              f'secret.py ask {name} <what it is for>. Nothing was run')
         secret = done.stdout[:-1] if done.stdout.endswith(b'\n') else done.stdout
         if done.returncode != 0 or not secret:
             raise SquireError(f'the Keychain {self.keychain} could not give the secret {name} '
