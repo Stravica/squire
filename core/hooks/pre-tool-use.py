@@ -110,16 +110,24 @@ class ShellCommand:
                 self.segments = read.segments
                 self.discards = True
                 return
-        chars, literal, started = [], True, False
+        chars, literal, started, pending = [], True, False, False
 
         def end():
-            nonlocal chars, literal, started
+            # A word a redirection takes (the file after > or <, the number
+            # after >&, a here-document's end word) is marked redirect: it is
+            # never where a command word stands (Floor.programs).
+            nonlocal chars, literal, started, pending
             if started:
-                self.segments[-1].append(Word(''.join(chars), literal))
+                word = Word(''.join(chars), literal)
+                if pending:
+                    word.redirect, pending = True, False
+                self.segments[-1].append(word)
             chars, literal, started = [], True, False
 
-        def join():
+        def join(redirecting=False):
+            nonlocal pending
             end()
+            pending = pending and redirecting
             self.segments.append([])
 
         def take(quoted):
@@ -164,16 +172,26 @@ class ShellCommand:
                 take(text[i + 1:i + 2])
                 i += 1
             elif c in ';&|':
+                # >& <& and >| are a redirection's: the word after them is
+                # still the redirection's.
+                redirecting = i > 0 and text[i - 1] in '<>'
                 if text[i:i + 2] in ('&&', '||'):
                     i += 1
                 elif c == '&' or text[i + 1:i + 2] in (';', '&', '|'):
                     # A background job, a pipe of errors, a case's ends, &> or &|.
                     self.plain = False
-                join()
+                join(redirecting)
             elif c in '<>':
-                # A redirection: its target stays a word of the command.
+                # A redirection: its target stays a word of the command, marked
+                # as the redirection's, as is a number or {name} joined before
+                # it (2>, {fd}>). <(...) and >(...) are words of their own.
                 self.plain = False
+                number = started and re.fullmatch(r'[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\}', ''.join(chars))
                 end()
+                if number:
+                    self.segments[-1][-1].redirect = True
+                if text[i + 1:i + 2] != '(':
+                    pending = True
             elif c == '(' and not started and not self.segments[-1]:
                 self.plain = False
                 join()
@@ -2082,31 +2100,118 @@ class Floor:
         name = Paths.fold(os.path.basename(str(word)))
         return (name.rstrip('0123456789.') or name) in self.LAUNCHERS
 
+    # The shells' own words after which a command word stands again (bash's
+    # SHELL GRAMMAR and RESERVED WORDS; zsh's Complex Commands, Alternate
+    # Forms and Reserved Words): !, a group's { and }, if, then, elif, else,
+    # while, until, do, always, time (its -p an option), coproc; and zsh's
+    # precommand modifiers -, builtin, noglob and nocorrect, which also stand
+    # after exec or command. done, fi, esac and end only close a command.
+    OPENERS = frozenset({'!', '{', '}', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'always', 'time',
+                         'coproc'})
+    PRECOMMANDS = frozenset({'-', 'builtin', 'noglob', 'nocorrect'})
+    # The shell's own exec and command, by their options that take a value
+    # (exec -a name; command's -p, -v and -V take none).
+    OWN_VALUED = {'exec': 'a', 'command': ''}
+
     def programs(self, words):
-        """Where a program stands in one simple command's words, by index:
-        the first word past any settings (NAME=value); then, while that
+        """Where a program stands in one simple command's words, by index.
+        First the command word, found by the shells' own grammar (Floor.
+        grammar): past settings (NAME=value, NAME+=value) and redirections
+        (a word ShellCommand marks redirect) wherever they stand, and past
+        the words after which a command word stands again. Then, while that
         program is a launcher, the word it is given to run, past the
         launcher's options, settings and their values. A value is a number
         or a time (timeout 5, nice -n 5), or the word after a lone option
         (sudo -u someone, env -u NAME) unless it names a program the Mac's
-        /bin or /usr/bin holds (xargs -0 grep) or a path."""
-        found, launcher, valued = [], False, False
-        for at, word in enumerate(words):
-            text = str(word)
-            if text.startswith('-') and len(text) > 1:
-                valued = '=' not in text
+        /bin or /usr/bin holds (xargs -0 grep) or a path; after the shell's
+        own exec or command, only exec's -a takes one."""
+        found, launcher, valued, own, at = [], False, False, None, 0
+        while at < len(words):
+            word, text = words[at], str(words[at])
+            if getattr(word, 'redirect', False):
+                at += 1
                 continue
-            if re.match(r'[A-Za-z_][A-Za-z0-9_]*=', text):
+            if text.startswith('-') and len(text) > 1:
+                valued = '=' not in text and (own is None or text[-1] in own)
+                at += 1
+                continue
+            if re.match(r'[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=', text):
                 valued = False
+                at += 1
+                continue
+            if not launcher:
+                past = self.grammar(words, at)
+                if past > at:
+                    at = past
+                    continue
+            elif text in self.PRECOMMANDS:
+                at += 1
                 continue
             if launcher and '/' not in text and (text[:1].isdigit() or valued and not self.is_mac_command(text)):
                 valued = False
+                at += 1
                 continue
             found.append(at)
             if not self.launches(text):
                 break
-            launcher, valued = True, False
+            launcher, valued, own = True, False, self.OWN_VALUED.get(text)
+            at += 1
         return found
+
+    def grammar(self, words, at):
+        """Past the shells' grammar standing at words[at], where a command
+        word could stand (the list, from bash's and zsh's manuals): the index
+        of the next word where one could stand again; at itself when
+        words[at] is a command word; len(words) when the rest holds none.
+        After an opener or a precommand modifier; repeat's count; a test in
+        [[ ]] or (( )) (zsh's short forms run what follows it); coproc's name
+        before a complex command; a for, foreach or select loop's names and
+        its ( words ) or (( )) (with in, the rest are its words); a case's
+        word and a pattern in ( ) (a bare pattern ends at its own ));
+        function's -T and names up to its () or {; a function's names and
+        (), the body after it."""
+        n, text = len(words), str(words[at])
+
+        def word(i):
+            return str(words[i]) if i < n else ''
+
+        def parens(i):
+            # A function's (): zsh reads f() as f and (); ShellCommand keeps
+            # an unquoted (...) in a word, not literal.
+            return i < n and word(i).endswith('()') and not getattr(words[i], 'literal', True)
+
+        if text in self.OPENERS or text in self.PRECOMMANDS:
+            compound = word(at + 2) in self.OPENERS or word(at + 2).startswith('(') \
+                or word(at + 2) in ('for', 'case', 'select', 'repeat', 'foreach', '[[')
+            return at + 2 if text == 'coproc' and compound else at + 1
+        if text == 'repeat':
+            return min(at + 2, n)
+        if text == '[[':
+            return next((i + 1 for i in range(at + 1, n) if word(i) == ']]'), n)
+        if text.startswith('(('):
+            return at + 1
+        if text in ('for', 'foreach', 'select'):
+            i = at + 1
+            if word(i).startswith('(('):
+                return i + 1
+            while i < n and word(i) != 'in' and not word(i).startswith('('):
+                i += 1
+            return i + 1 if word(i).startswith('(') else n
+        if text == 'case':
+            i = at + 2 + (word(at + 2) in ('in', '{'))
+            return i + 1 if word(i).startswith('(') and word(i).endswith(')') else n
+        if text == 'function':
+            i = at + 1
+            while word(i).startswith('-'):
+                i += 1
+            close = next((j for j in range(i, n) if word(j) == '{' or parens(j)), None)
+            if close is None:
+                return min(i + 1, n)
+            return close if word(close) == '{' else close + 1
+        names = at
+        while names < n and not parens(names) and re.fullmatch(r'[^-/=()\s][^/=()\s]*', word(names)):
+            names += 1
+        return names + 1 if parens(names) else at
 
     def carried(self, word, launched=False):
         """The simple commands one word carries, as ShellCommand reads them,

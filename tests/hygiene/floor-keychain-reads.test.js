@@ -109,6 +109,73 @@ test('security is the key\'s ask in every place a command stands: after a settin
   }
 });
 
+// One row per place bash's and zsh's manuals put a command word (Floor.programs
+// and Floor.grammar): x is the command that stands there.
+const grammarPlaces = (x) => [
+  ['in a group { }', `{ ${x}; }`],
+  ['after if', `if ${x}; then :; fi`],
+  ['after then', `if true; then ${x}; fi`],
+  ['after elif', `if false; then :; elif ${x}; then :; fi`],
+  ['after else', `if false; then :; else ${x}; fi`],
+  ['after while', `while ${x}; do break; done`],
+  ['after until', `until ${x}; do break; done`],
+  ['after do in a for loop', `for i in 1; do ${x}; done`],
+  ['after do in a select loop', `select i in a; do ${x}; done`],
+  ['after !', `! ${x}`],
+  ['after coproc', `coproc ${x}`],
+  ['after coproc and its name, in a group', `coproc NAME { ${x}; }`],
+  ['after time', `time ${x}`],
+  ['after time -p', `time -p ${x}`],
+  ['after time, in a group', `time { ${x}; }`],
+  ['in a function body f() { }, then called', `f() { ${x}; }; f`],
+  ['in a function body f () { }', `f () { ${x}; }`],
+  ['in a function body after function', `function f { ${x}; }`],
+  ['in a function body after function -T and ()', `function -T f () { ${x}; }`],
+  ['a function whose body is the command, f() command', `f() ${x}`],
+  ['after a redirection 2>/dev/null', `2>/dev/null ${x}`],
+  ['after a redirection </dev/null', `</dev/null ${x}`],
+  ['after a redirection >&2', `>&2 ${x}`],
+  ['after a redirection 2>&1', `2>&1 ${x}`],
+  ['after a redirection &>/dev/null', `&>/dev/null ${x}`],
+  ['after a redirection >|file', `>|/dev/null ${x}`],
+  ['after a redirection {fd}>file', `{fd}>/dev/null ${x}`],
+  ['after a here-string <<<word', `<<<word ${x}`],
+  ['after a redirection, then env', `>/dev/null env ${x} 2>&1`],
+  ['after a setting', `LANG=C ${x}`],
+  ['after a setting with +=', `PATH+=:/usr/bin ${x}`],
+  ['after zsh\'s noglob', `noglob ${x}`],
+  ['after zsh\'s nocorrect', `nocorrect ${x}`],
+  ['after zsh\'s - modifier', `- ${x}`],
+  ['after builtin', `builtin ${x}`],
+  ['after command', `command ${x}`],
+  ['after exec', `exec ${x}`],
+  ['after exec -a and a name', `exec -a name ${x}`],
+  ['after exec -cl', `exec -cl ${x}`],
+  ['after zsh\'s repeat and its count', `repeat 1 ${x}`],
+  ['after zsh\'s repeat, its count and do', `repeat 2 do ${x}; done`],
+  ['after zsh\'s if [[ ]] {', `if [[ -n x ]] { ${x} }`],
+  ['after zsh\'s if [[ ]], short', `if [[ -n x ]] ${x}`],
+  ['after zsh\'s while (( )) {', `while ((1)) { ${x} }`],
+  ['after zsh\'s for name ( words ), short', `for i (1 2) ${x}`],
+  ['after for (( )), short', `for ((i=0; i<1; i++)) ${x}`],
+  ['after zsh\'s foreach name ( words )', `foreach i (1 2) ${x}; end`],
+  ['after a case pattern in ( )', `case x in (x) ${x};; esac`],
+  ['after a case pattern, bare', `case x in x) ${x};; esac`],
+  ['after zsh\'s case { (pattern)', `case x { (x) ${x};; }`],
+  ['after zsh\'s always {', `{ true; } always { ${x}; }`],
+  ['several at once', `! time noglob command exec -a n env A=1 nice -n 5 ${x}`],
+];
+
+test('security is the key\'s ask in every place the shells\' grammar puts a command word: a group, if, then, elif, else, while, until, do, !, coproc, time, a function body, a redirection or setting before it, zsh\'s precommand modifiers and short forms', { timeout: 240000 }, (t) => {
+  const it = world(t);
+  for (const [what, command] of grammarPlaces(SHORT)) {
+    keyAsk(it, what, command);
+  }
+  for (const [what, command] of grammarPlaces(READ)) {
+    keyAsk(it, `${what}, the full name`, command);
+  }
+});
+
 test('security after env or a launcher is asked whatever its subcommand, as the first word always was: a find-generic-password with no -w or -g is asked there too', { timeout: 120000 }, (t) => {
   const it = world(t);
   for (const command of [
