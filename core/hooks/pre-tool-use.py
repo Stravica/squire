@@ -1449,7 +1449,8 @@ class Floor:
         at = places[-1] if places else 0
         program = Paths.fold(os.path.basename(str(argv[at])))
         if program == 'curl':
-            return self.curl_files(argv[at + 1:])
+            # A redirection before curl is curl's too (its standard input).
+            return self.curl_files(argv[at + 1:] + [t for t in argv[:at] if getattr(t, 'redirect', False)])
         if program == 'wget':
             return self.wget_files(argv[at + 1:])
         return [Word(str(t)[1:], getattr(t, 'literal', True)) for t in every if str(t).startswith('@')]
@@ -1476,6 +1477,13 @@ class Floor:
         after =). A joined value of any other short option is read as the
         separate word it stands for."""
         found, i = [], 0
+        # A config curl reads from standard input (-K - or --config -) that
+        # the shell gives it as a here-string: its lines are curl's options
+        # (curl_config), read by the same grammar.
+        if any(str(a) in ('-K', '--config') and str(b) == '-' for a, b in zip(words, words[1:])) \
+                or any(str(a) in ('-K-', '--config=-') for a in words):
+            for given in (t for t in words if getattr(t, 'redirect', False)):
+                found += self.curl_files(self.curl_config(str(given)))
         while i < len(words):
             text, literal = str(words[i]), getattr(words[i], 'literal', True)
             kind = value = None
@@ -1505,6 +1513,39 @@ class Floor:
                           for name in self.curl_value_files(kind, value)]
             i += 1
         return found
+
+    @staticmethod
+    def curl_config(text):
+        """A curl config's lines as the command-line words they stand for,
+        by its manual: "Options and their parameters must be specified on
+        the same line in the file, separated by whitespace, colon, or the
+        equals sign. Long option names can optionally be given in the config
+        file without the initial double dashes"; a parameter in double
+        quotes takes \\\\, \\", \\t, \\n, \\r and \\v; a line starting # is a
+        comment."""
+        words = []
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            found = re.match(r'(-\S+)\s+(.*)$', line) if line.startswith('-') \
+                else re.match(r'([^\s=:]+)\s*[=:\s]\s*(.*)$', line)
+            if not found:
+                words.append(Word(line))
+                continue
+            name, value = found.groups()
+            if value.startswith('"'):
+                out, j = [], 1
+                while j < len(value) and value[j] != '"':
+                    if value[j] == '\\' and j + 1 < len(value):
+                        j += 1
+                        out.append({'t': '\t', 'n': '\n', 'r': '\r', 'v': '\v'}.get(value[j], value[j]))
+                    else:
+                        out.append(value[j])
+                    j += 1
+                value = ''.join(out)
+            words += [Word(name if name.startswith('-') else '--' + name), Word(value)]
+        return words
 
     @staticmethod
     def curl_value_files(kind, value):
