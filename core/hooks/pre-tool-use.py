@@ -1413,7 +1413,10 @@ class Floor:
         if free is None:
             elsewhere = os.path.basename(argv[0]) in self.LISTED and not self.is_mac_command(argv[0])
             free = argv[0] != 'cd' and self.is_free(argv) and not elsewhere
-        every = argv[1:] + [Word(t.split('=', 1)[1], getattr(t, 'literal', True)) for t in argv[1:] if '=' in t]
+        # A redirection's word standing first ("$(< file)", < file curl ...)
+        # is the command's own too: the shell reads that file in for it.
+        own = argv if getattr(argv[0], 'redirect', False) else argv[1:]
+        every = own + [Word(t.split('=', 1)[1], getattr(t, 'literal', True)) for t in own if '=' in t]
         if not free:
             taints = self.marks(argv, every + self.sent_files(argv, every), holding=False)
         else:
