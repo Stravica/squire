@@ -2287,9 +2287,13 @@ class Floor:
     # "What program to really execute", so that word stands as the program).
     OWN_VALUED = {'exec': 'a', 'command': '', 'sandbox-exec': 'fnpD', 'su': '', 'launchctl': 'loe'}
     # Shells and interpreters that read their script on standard input when
-    # given none.
-    STDIN_SCRIPTS = {'python', 'sh', 'bash', 'zsh', 'dash', 'ksh', 'csh', 'tcsh', 'fish', 'osascript', 'node', 'perl',
-                     'ruby'}
+    # given none, unless given only version and help forms (NO_SCRIPT), less
+    # the letters its manual makes options that still read the script: python's
+    # -v; bash's and ksh's -v, -h; zsh's -v, -V, -h; dash's and tcsh's -v, -V
+    # (sh is bash, dash or zsh; csh is tcsh).
+    STDIN_SCRIPTS = {'python': 'v', 'sh': 'vVh', 'bash': 'vh', 'zsh': 'vVh', 'dash': 'vV', 'ksh': 'vh', 'csh': 'vV',
+                     'tcsh': 'vV', 'fish': '', 'osascript': '', 'node': '', 'perl': '', 'ruby': ''}
+    NO_SCRIPT = {'--version', '--help', '-V', '-v', '-h'}
 
     def programs(self, words):
         """Where a program stands in one simple command's words, by index.
@@ -2349,8 +2353,10 @@ class Floor:
             launcher, valued, own = True, False, self.OWN_VALUED.get(name)
             at += 1
         else:
-            self.unsure = self.unsure or launcher and name.rstrip('0123456789.') in self.STDIN_SCRIPTS and all(
-                str(w).startswith('-') or getattr(w, 'redirect', False) for w in words[found[-1] + 1:])
+            reads = self.STDIN_SCRIPTS.get(name.rstrip('0123456789.')) if launcher else None
+            given = [str(w) for w in words[found[-1] + 1:] if not getattr(w, 'redirect', False)] if found else []
+            self.unsure = self.unsure or reads is not None and all(w.startswith('-') for w in given) and not (
+                given and all(w in self.NO_SCRIPT and w.lstrip('-') not in reads for w in given))
         return found
 
     def grammar(self, words, at):

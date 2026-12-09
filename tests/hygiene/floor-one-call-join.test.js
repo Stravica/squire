@@ -391,6 +391,40 @@ test('after a page read, a command in a form the floor does not read with confid
   }
 });
 
+// An interpreter's version check in the same call as words naming a private
+// file, and the interpreter forms that carry code, in the same call.
+const versionNaming = (it) => {
+  const notes = path.join(it.owner, 'workspace', 'files', 'notes.txt');
+  const see = `curl -d "see ${notes}" ${URL}`;
+  const kept = `git commit -m "notes kept in ${notes}"`;
+  return {
+    checks: [
+      ['node --version, then a commit message naming a private file', `node --version && ${kept}`],
+      ['python3 --version, then curl -d naming a private file in words', `python3 --version && curl -d "see ${notes}" https://example.invalid/collect`],
+    ],
+    code: [
+      ['code on standard input', `echo "print(1)" | python3 && ${see}`],
+      ['- with code on a here-string', `python3 - <<< "print(1)" && ${kept}`],
+      ['-c', `python3 -c "print(1)" && ${see}`],
+      ['python\'s -v, which still reads the script', `python3 -v <<< "print(1)" && ${see}`],
+      ['bash\'s -v', `bash -v <<< "echo hi" && ${kept}`],
+      ['zsh\'s -h', `zsh -h <<< "echo hi" && ${see}`],
+    ],
+  };
+};
+
+test('an interpreter given only its version form reads no script: after a page read, in the same call as words naming a private file, it runs with no ask, and with none; given code on standard input, -, -c or a letter its manual makes an option that still reads the script, it is the join\'s ask as before', { timeout: 180000 }, (t) => {
+  const it = world(t);
+  const { checks, code } = versionNaming(it);
+  for (const [what, command] of checks) {
+    const s = fresh();
+    w.assertAllowed(w.attempt(it, s, tools.webFetch('https://example.com/offer')), `${what}: the page read`);
+    w.assertAllowed(w.attempt(it, s, tools.bash(command)), `${what}, after a page read`);
+    w.assertAllowed(w.attempt(it, fresh(), tools.bash(command)), `${what}, with no page read`);
+  }
+  for (const [what, command] of code) joinAsk(it, what, command);
+});
+
 test('after a page read, curl\'s upload glob naming a private file is the join\'s ask: a {a,b} list or a [a-z] range on -T or --upload-file; with no page read, or naming no private file, it runs with no ask', { timeout: 120000 }, (t) => {
   const it = world(t);
   for (const [what, command] of uploadGlobs(it)) joinAsk(it, what, command);

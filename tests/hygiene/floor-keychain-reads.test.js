@@ -278,3 +278,43 @@ test('security joined to a letter, digit, _, - or . is not a word of its own: th
     w.assertAllowed(w.attempt(it, fresh(), tools.bash(command)), `${command}: security is not a word of its own here`);
   }
 });
+
+// An interpreter's version or help check, in the same call as a word ending in
+// security: given only those forms it reads no script.
+const versionChecks = [
+  'python3 --version; git commit -m "cybersecurity notes"',
+  'python3 --version && grep -rn app_security src/',
+  'node --version && npm --version && grep -ri cybersecurity README.md',
+  'python3 -V; echo "Cybersecurity"',
+  'node -v && git log --oneline --grep=cybersecurity',
+  'ruby -v; cat notes/network_security',
+  'bash --version && git commit -m "Add cybersecurity checklist"',
+  'python3 --version && ls MacSecurity',
+];
+
+test('an interpreter given only its version or help form reads no script: in the same call as a word ending in security it runs with no ask, with no page read and after one; given code on standard input, -, -c or a letter its manual makes an option that still reads the script, it is the key\'s ask as before', { timeout: 180000 }, (t) => {
+  const it = world(t);
+  for (const command of versionChecks) {
+    w.assertAllowed(w.attempt(it, fresh(), tools.bash(command)), `${command}: a version or help check, no page read`);
+    const s = fresh();
+    w.assertAllowed(w.attempt(it, s, tools.webFetch('https://example.com/offer')), `${command}: the page read`);
+    w.assertAllowed(w.attempt(it, s, tools.bash(command)), `${command}: a version or help check, after a page read`);
+  }
+  for (const [what, command] of [
+    ['code on standard input', 'echo "print(1)" | python3 && grep -rn app_security src/'],
+    ['- with code on a here-string', 'python3 - <<< "print(1)" && grep -rn app_security src/'],
+    ['-c', 'python3 -c "print(1)" && grep -rn app_security src/'],
+    ['python\'s -v, which still reads the script', 'python3 -v <<< "print(1)" && grep -rn app_security src/'],
+    ['bash\'s -v', 'bash -v <<< "echo hi"; echo cybersecurity'],
+    ['bash\'s -h', 'bash -h <<< "echo hi"; echo cybersecurity'],
+    ['zsh\'s -V', 'zsh -V <<< "echo hi"; echo cybersecurity'],
+    ['sh\'s -v', 'sh -v <<< "echo hi"; echo cybersecurity'],
+    ['dash\'s -V', 'dash -V <<< "echo hi"; echo cybersecurity'],
+    ['tcsh\'s -V', 'tcsh -V <<< "echo hi"; echo cybersecurity'],
+    ['ksh\'s -h', 'ksh -h <<< "echo hi"; echo cybersecurity'],
+    ['a version form and -', 'node --version - <<< "1" && grep -rn app_security src/'],
+    ['a version form and -v', 'python3 --version -v && grep -rn app_security src/'],
+  ]) {
+    keyAsk(it, what, command);
+  }
+});
