@@ -2243,8 +2243,10 @@ class Floor:
     # options' letters: after one, the next word is its value whatever it is
     # (a path included). The shell's own exec -a name (command's -p, -v and
     # -V take none); sandbox-exec -f profile-file, -n profile-name, -p
-    # profile-string, -D key=value; su's -f, -l and -m take none.
-    OWN_VALUED = {'exec': 'a', 'command': '', 'sandbox-exec': 'fnpD', 'su': ''}
+    # profile-string, -D key=value; su's -f, -l and -m take none; launchctl
+    # submit's -l label, -o stdout-path and -e stderr-path (its -p names
+    # "What program to really execute", so that word stands as the program).
+    OWN_VALUED = {'exec': 'a', 'command': '', 'sandbox-exec': 'fnpD', 'su': '', 'launchctl': 'loe'}
 
     def programs(self, words):
         """Where a program stands in one simple command's words, by index.

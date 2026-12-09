@@ -183,6 +183,7 @@ const launchedSends = (it) => {
     ['after launchctl asuser and a user id', `launchctl asuser 501 ${x}`],
     ['after launchctl bsexec and a process id', `launchctl bsexec 1 ${x}`],
     ['after launchctl submit -l and a label', `launchctl submit -l job -- ${x}`],
+    ['after launchctl submit -l, -o and -e with their paths', `launchctl submit -l job -o /dev/null -e /dev/null -- ${x}`],
     ['inside su -c', `su someone -c "${x}"`],
     ['inside su -m -c', `su -m someone -c "${x}"`],
   ];
