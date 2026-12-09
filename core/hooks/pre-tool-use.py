@@ -1498,7 +1498,8 @@ class Floor:
                         found.append(Word(value, literal))
                     break
             if kind and value:
-                found += [Word(name, literal) for name in self.curl_value_files(kind, value)]
+                found += [Word(name, literal and not (kind == 'file' and '[' in name))
+                          for name in self.curl_value_files(kind, value)]
             i += 1
         return found
 
@@ -1541,7 +1542,10 @@ class Floor:
             at = next((i for i, c in enumerate(value) if c in '@='), None)
             names = [value[at + 1:]] if at is not None and value[at] == '@' else []
         elif kind == 'file':
-            names = [value]
+            # curl's own upload glob (its manual: "curl also supports
+            # "globbing" of the -T, --upload-file argument", {file1,file2}):
+            # each name a {a,b} list makes; a [a-z] range is a glob (curl_files).
+            names = Floor.braces(value)
         elif kind == 'form' and '=' in value:
             fields = split(value.split('=', 1)[1], ';')
             if fields[0][:1] in ('@', '<'):
