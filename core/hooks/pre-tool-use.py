@@ -1341,7 +1341,8 @@ class Floor:
         words = argv + [t.split('=', 1)[1] for t in argv if '=' in t] + \
             [p for t in argv if not getattr(t, 'literal', True) for p in re.split(r'[\s()|<>;&`]+', t) if p]
         paths = [p for p in (self.path(t, strict=False) for t in words) if p]
-        if os.path.basename(argv[0]) == 'security' or any(self.is_keychain(p) for p in paths):
+        if os.path.basename(argv[0]) == 'security' or any(self.is_keychain(p) for p in paths) \
+                or self.reads_password(argv):
             return 'ask:secret', '', []
         own_tool = bool(script) and any(Paths.within(script, os.path.join(core, 'tools')) for core in self.cores)
         elsewhere = os.path.basename(argv[0]) in self.LISTED and not self.is_mac_command(argv[0])
@@ -1848,6 +1849,48 @@ class Floor:
 
     def is_keychain(self, path):
         return bool(self.keychain) and Paths.within(path, self.keychain)
+
+    # security's commands that read a password: the options that show it, and
+    # the options that take a value (so -s -w names a service called -w).
+    PASSWORD_READS = {
+        'find-generic-password': ('gw', 'acCDGjls'),
+        'find-internet-password': ('gw', 'acCdDjlpPrst'),
+        'dump-keychain': ('d', ''),
+    }
+
+    def reads_password(self, words, depth=0):
+        """True when a security read of a password stands in these words,
+        wherever it stands: after env or command, by full path, or in a
+        command string a word carries, as bash -c or sh -c runs it (after ;,
+        &&, || or a pipe, and in a subshell, it is a command of its own). A
+        program the session writes and then runs is not read here."""
+        for at, word in enumerate(words):
+            word = str(word)
+            if word in self.PASSWORD_READS and self.shows_password(word, words[at + 1:]):
+                return True
+            if depth < 4 and any(c in word for c in ' \t\n;&|()`'):
+                inner = ShellCommand(word, discard=False)
+                if any(self.reads_password(segment, depth + 1) for segment in inner.segments):
+                    return True
+        return False
+
+    def shows_password(self, command, words):
+        """True when security's options after command show a password."""
+        shows, valued = self.PASSWORD_READS[command]
+        i = 0
+        while i < len(words):
+            word = str(words[i])
+            if word == '--':
+                break
+            if word.startswith('-') and not word.startswith('--') and len(word) > 1:
+                for at, letter in enumerate(word[1:]):
+                    if letter in shows:
+                        return True
+                    if letter in valued:
+                        i += 1 if at + 2 == len(word) else 0
+                        break
+            i += 1
+        return False
 
     def taints_of(self, path, source, recursive=False, holding=True):
         """What a read of path takes in: a read whose scope holds the owner's
