@@ -1349,8 +1349,7 @@ class Floor:
         words = argv + [t.split('=', 1)[1] for t in argv if '=' in t] + \
             [p for t in argv if not getattr(t, 'literal', True) for p in re.split(r'[\s()|<>;&`]+', t) if p]
         paths = [p for p in (self.path(t, strict=False) for t in words) if p]
-        if os.path.basename(argv[0]) == 'security' or any(self.is_keychain(p) for p in paths) \
-                or self.reads_password(argv):
+        if any(self.is_keychain(p) for p in paths) or self.reads_keychain(argv):
             return 'ask:secret', '', []
         own_tool = bool(script) and any(Paths.within(script, os.path.join(core, 'tools')) for core in self.cores)
         elsewhere = os.path.basename(argv[0]) in self.LISTED and not self.is_mac_command(argv[0])
@@ -1869,21 +1868,82 @@ class Floor:
         'dump-keychain': ('d', ''),
     }
 
-    def reads_password(self, words, depth=0):
-        """True when a security read of a password stands in these words,
-        wherever it stands: after env or command, by full path, or in a
-        command string a word carries, as bash -c or sh -c runs it (after ;,
-        &&, || or a pipe, and in a subshell, it is a command of its own). A
-        program the session writes and then runs is not read here."""
+    def reads_keychain(self, words, depth=0, run=True, launched=False):
+        """True when these words run security, whatever its subcommand and
+        however it is spelt (as security as the first word always was), or
+        hold a security read of a password (PASSWORD_READS) anywhere.
+        security runs where a program stands (Floor.programs), its name
+        folded as the volume folds it: the first word, by full path, or what
+        env, command, nice, a shell or another launcher before it is given to
+        run; after ;, &&, ||, a pipe or a newline, and in a subshell, it is
+        the first word of a command of its own. A command a word carries is
+        read the same way where it runs (Floor.carried): a string a launcher
+        is given (bash -c, sh -c, eval, osascript's do shell script) and a
+        command or process substitution. Anywhere else (a message, an
+        argument to echo, a file name) only a password read counts, as
+        before. A program the session writes, or a command made at run time
+        (a variable as the program or the subcommand), is not read here."""
+        places = self.programs(words) if run else []
+        if any(Paths.fold(os.path.basename(str(words[at]))) == 'security' for at in places):
+            return True
+        launched = launched or any(self.launches(words[at]) for at in places)
         for at, word in enumerate(words):
-            word = str(word)
-            if word in self.PASSWORD_READS and self.shows_password(word, words[at + 1:]):
+            text = str(word)
+            if text in self.PASSWORD_READS and self.shows_password(text, words[at + 1:]):
                 return True
-            if depth < 4 and any(c in word for c in ' \t\n;&|()`'):
-                inner = ShellCommand(word, discard=False)
-                if any(self.reads_password(segment, depth + 1) for segment in inner.segments):
+            if depth < 4 and any(c in text for c in ' \t\n;&|()`'):
+                segments, runs = self.carried(word, launched)
+                if any(self.reads_keychain(segment, depth + 1, runs, launched) for segment in segments):
                     return True
         return False
+
+    # Programs that run the words after them as a command of their own: the
+    # shells, interpreters and launchers of RUNNERS, eval (the shell's own)
+    # and xcrun (the Mac's launcher of its developer tools).
+    LAUNCHERS = RUNNERS | {'eval', 'xcrun'}
+
+    def launches(self, word):
+        """True when a word names a launcher, by its file name folded as the
+        volume folds it (a version number after it aside)."""
+        name = Paths.fold(os.path.basename(str(word)))
+        return (name.rstrip('0123456789.') or name) in self.LAUNCHERS
+
+    def programs(self, words):
+        """Where a program stands in one simple command's words, by index:
+        the first word past any settings (NAME=value); then, while that
+        program is a launcher, the word it is given to run, past the
+        launcher's options, settings and their values. A value is a number
+        or a time (timeout 5, nice -n 5), or the word after a lone option
+        (sudo -u someone, env -u NAME) unless it names a program the Mac's
+        /bin or /usr/bin holds (xargs -0 grep) or a path."""
+        found, launcher, valued = [], False, False
+        for at, word in enumerate(words):
+            text = str(word)
+            if text.startswith('-') and len(text) > 1:
+                valued = '=' not in text
+                continue
+            if re.match(r'[A-Za-z_][A-Za-z0-9_]*=', text):
+                valued = False
+                continue
+            if launcher and '/' not in text and (text[:1].isdigit() or valued and not self.is_mac_command(text)):
+                valued = False
+                continue
+            found.append(at)
+            if not self.launches(text):
+                break
+            launcher, valued = True, False
+        return found
+
+    def carried(self, word, launched=False):
+        """The simple commands one word carries, as ShellCommand reads them,
+        and whether they run: they do in a string a launcher is given
+        (launched), and in a command or process substitution the shell runs
+        where the word stands ($(...) or backquotes inside double quotes,
+        <(...) or >(...)). In single quotes they are words and run nowhere."""
+        text = str(word)
+        runs = launched or (not getattr(word, 'literal', True)
+                            and ('$(' in text or '`' in text or text.startswith('(')))
+        return ShellCommand(text, discard=False).segments, runs
 
     def shows_password(self, command, words):
         """True when security's options after command show a password."""
