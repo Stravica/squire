@@ -237,6 +237,34 @@ test('the plain backstop finds security however the shell passes it on: piped in
   }
 });
 
+// A command nested that many bash -c deep.
+const q = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+const nest = (cmd, n) => { let c = cmd; for (let i = 0; i < n; i++) c = `bash -c ${q(c)}`; return c; };
+const ARGS = '-s squire -a cloudflare-deploy -w';
+
+test('a form the floor does not read with confidence is the key\'s ask where its text could name security: a glob as the program word that matches it, after env or xargs too, env -S joined, -c nested five deep; the same forms running a harmless program run with no ask', { timeout: 180000 }, (t) => {
+  const it = world(t);
+  for (const [what, command] of [
+    ['a glob: /usr/bin/securit?', `/usr/bin/securit? find-gen ${ARGS}`],
+    ['a glob: /usr/bin/securit[y]', `/usr/bin/securit[y] find-gen ${ARGS}`],
+    ['a glob: /usr/bin/sec*ty', `/usr/bin/sec*ty find-gen ${ARGS}`],
+    ['a glob: /usr/bin/[s]ecurity', `/usr/bin/[s]ecurity find-gen ${ARGS}`],
+    ['a zsh glob: /usr/bin/securit(y)', `/usr/bin/securit(y) find-gen ${ARGS}`],
+    ['a glob after env', `env /usr/bin/securit? find-gen ${ARGS}`],
+    ['a glob given to xargs', 'echo cloudflare-deploy | xargs /usr/bin/securit? find-gen -s squire -w -a'],
+    ['env -S joined, the whole word in double quotes', `env "-Ssecurity find-gen ${ARGS}"`],
+    ['env -S joined, spaces escaped', `env -Ssecurity\\ find-gen\\ ${ARGS.replace(/ /g, '\\ ')}`],
+    ['env -iS joined, the whole word in single quotes', `env '-iSsecurity find-gen ${ARGS}'`],
+    ['five nested bash -c, sec\'\'urity innermost', nest(`sec''urity find-gen ${ARGS}`, 5)],
+  ]) {
+    keyAsk(it, what, command);
+  }
+  for (const command of ['/bin/l? -d .', '/bin/[l]s -d .', 'env /bin/ech? hi', 'echo hi | xargs /bin/ech?', 'env "-Secho hi"',
+    nest('echo hi', 5)]) {
+    w.assertAllowed(w.attempt(it, fresh(), tools.bash(command)), `${command}: a harmless program, no ask`);
+  }
+});
+
 test('security joined to a letter, digit, _, - or . is not a word of its own: those commands run with no ask', { timeout: 120000 }, (t) => {
   const it = world(t);
   for (const command of [

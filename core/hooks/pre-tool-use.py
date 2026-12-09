@@ -943,6 +943,7 @@ class Floor:
         self.walk_left = self.WALK
         self.session = None
         self.keeping = []
+        self.unsure, self.unknown_reads = False, []
 
     @classmethod
     def handle(cls, raw):
@@ -1093,7 +1094,11 @@ class Floor:
         # private file and sends it is the join's ask on its first run. A
         # command's marks are what it reads as it runs; another tool's are
         # what its answer brings in, after it has acted, so only a command's
-        # count here.
+        # count here. A command in a form the floor does not read with
+        # confidence (an unknown program, Floor.programs) reads the private
+        # files its text names, once the job holds words from elsewhere.
+        if tool == 'Bash' and held['untrusted'] and not any(kind == 'private' for kind, _ in taints):
+            taints = taints + self.unknown_reads
         mine = [s for kind, s in taints if kind == 'private' and s not in held['private']] if tool == 'Bash' else []
         private = held['private'] + mine
         joined = bool(held['untrusted'] and private)
@@ -1307,6 +1312,7 @@ class Floor:
         writes the approvals ledger is refused."""
         if self.CLAUDE.search(command) and self.SPENDING.search(command):
             return 'ask:money', command, []
+        self.unsure = False
         shell = ShellCommand(command)
         if shell.discards and not self.opening_look(shell.segments[0]):
             shell = ShellCommand(command, discard=False)
@@ -1317,13 +1323,16 @@ class Floor:
         if never:
             return 'never', never[1] or self.NEVER_FORGED.format(what=command), []
         taints = [t for v in verdicts for t in v[2]]
+        self.unknown_reads = self.named_private(command) if self.unsure else []
         if self.names_website(shell) and re.search(r'\bdeploy\b', command):
             return 'ask:live', command, taints
         if self.target_unread(shell) or self.deploys(shell):
             return 'ask:live', command + '\n' + self.CANNOT_TELL if self.target_unread(shell) else command, taints
         # The plain backstop: security named anywhere as a word of its own is
-        # the key's ask, whatever comes before it (Floor.names_security).
-        backstop = self.names_security(command)
+        # the key's ask, whatever comes before it (Floor.names_security); in
+        # a form the floor does not read with confidence, anywhere at all.
+        backstop = self.names_security(command) or self.unsure and bool(
+            self.SECURITY_IN.search(Paths.fold(re.sub(r'[\'"\\]', '', command))))
         for family in ('money', 'secret', 'squire'):
             if any(v[0] == f'ask:{family}' for v in verdicts) or family == 'secret' and backstop:
                 return f'ask:{family}', command, taints
@@ -1438,6 +1447,8 @@ class Floor:
                     segments, runs = self.carried(word, launched)
                     for segment in (segments if runs else []):
                         taints += self.takes_in(segment, None, depth + 1)
+        elif any(c in str(word) for word in argv for c in ' \t\n;&|()`'):
+            self.unsure = True  # a command carried deeper than the floor follows
         return taints
 
     def sent_files(self, argv, every):
@@ -1476,12 +1487,16 @@ class Floor:
         options run together, a long option's value as the next word (or
         after =). A joined value of any other short option is read as the
         separate word it stands for."""
-        found, i = [], 0
-        # A config curl reads from standard input (-K - or --config -) that
-        # the shell gives it as a here-string: its lines are curl's options
-        # (curl_config), read by the same grammar.
-        if any(str(a) in ('-K', '--config') and str(b) == '-' for a, b in zip(words, words[1:])) \
-                or any(str(a) in ('-K-', '--config=-') for a in words):
+        found, i, stdin = [], 0, False
+        # A config curl reads from standard input (-K -, -sK-, --config -,
+        # however written) is a form the floor does not read with confidence;
+        # given as a here-string, its lines are curl's options (curl_config).
+        for a, b in zip(map(str, words), [*map(str, words[1:]), '']):
+            first = next((j for j, c in enumerate(a[1:]) if c in self.CURL_VALUED), -1) if a[:1] == '-' != a[1:2] else -1
+            stdin = stdin or a == '--config=-' or a == '--config' and b == '-' \
+                or first >= 0 and a[first + 1] == 'K' and (a[first + 2:] or b) == '-'
+        if stdin:
+            self.unsure = True
             for given in (t for t in words if getattr(t, 'redirect', False)):
                 found += self.curl_files(self.curl_config(str(given)))
         while i < len(words):
@@ -2127,14 +2142,16 @@ class Floor:
         before. A program the session writes, or a command made at run time
         (a variable as the program or the subcommand), is not read here."""
         places = self.programs(words) if run else []
-        if any(Paths.fold(os.path.basename(str(words[at]))) == 'security' for at in places):
+        if any(self.could_be(words[at], 'security') for at in places):
             return True
         launched = launched or any(self.launches(words[at]) for at in places)
         for at, word in enumerate(words):
             text = str(word)
             if text in self.PASSWORD_READS and self.shows_password(text, words[at + 1:]):
                 return True
-            if depth < 4 and any(c in text for c in ' \t\n;&|()`'):
+            if depth >= 4 and run and any(c in text for c in ' \t\n;&|()`'):
+                self.unsure = True  # a command carried deeper than the floor follows
+            elif depth < 4 and any(c in text for c in ' \t\n;&|()`'):
                 segments, runs = self.carried(word, launched)
                 if any(self.reads_keychain(segment, depth + 1, runs, launched) for segment in segments):
                     return True
@@ -2143,6 +2160,25 @@ class Floor:
     # security as a word of its own: not joined to a letter, digit, _, - or .
     # on either side (a / before it, its full path, counts).
     SECURITY_WORD = re.compile(r'(?<![\w.-])security(?![\w.-])')
+    SECURITY_IN = re.compile(r'security(?![\w.-])')
+
+    def could_be(self, word, name):
+        """True when a program word names name, or could once the shell
+        expands it: a glob, braces or zsh's (a|b) that match name."""
+        text = Paths.fold(os.path.basename(str(word)))
+        if getattr(word, 'literal', True) or text == name:
+            return text == name
+        made = self.braces(text.replace('(', '{').replace('|', ',').replace(')', ',}'))
+        return any(fnmatch.fnmatchcase(name, pattern) for pattern in made)
+
+    def named_private(self, command):
+        """The owner's private things a command's text names anywhere, each
+        piece between spaces, quotes and punctuation read as a path: what a
+        form the floor does not read with confidence could read."""
+        pieces = {p for p in re.split(r'''[\s'"`@<>=,;:|&(){}$\\]+''', command) if p}
+        paths = (self.path(p, strict=False) for p in pieces)
+        return [('private', command)] if any(p and any(Paths.within(p, private) for private in self.private)
+                                             for p in paths) else []
 
     def names_security(self, command, depth=0):
         """The plain backstop under reads_keychain, so that no further gap in
@@ -2250,6 +2286,10 @@ class Floor:
     # submit's -l label, -o stdout-path and -e stderr-path (its -p names
     # "What program to really execute", so that word stands as the program).
     OWN_VALUED = {'exec': 'a', 'command': '', 'sandbox-exec': 'fnpD', 'su': '', 'launchctl': 'loe'}
+    # Shells and interpreters that read their script on standard input when
+    # given none.
+    STDIN_SCRIPTS = {'python', 'sh', 'bash', 'zsh', 'dash', 'ksh', 'csh', 'tcsh', 'fish', 'osascript', 'node', 'perl',
+                     'ruby'}
 
     def programs(self, words):
         """Where a program stands in one simple command's words, by index.
@@ -2265,7 +2305,11 @@ class Floor:
         whose manual gives its valued options (OWN_VALUED), only those take
         one, read as getopt reads them: the rest of the word when joined,
         else the next word whatever it is. A launcher's
-        subcommand that runs the command after it (SUBCOMMANDS) is passed."""
+        subcommand that runs the command after it (SUBCOMMANDS) is passed.
+        A form it does not read with confidence makes an unknown program
+        (self.unsure), the guarded case of the key's ask and the join's: a
+        launcher's joined option holding spaces, a glob or expansion as the
+        program word, zsh's } with more after it, a script on standard input."""
         found, launcher, valued, own, name, at = [], False, False, None, '', 0
         while at < len(words):
             word, text = words[at], str(words[at])
@@ -2273,6 +2317,7 @@ class Floor:
                 at += 1
                 continue
             if text.startswith('-') and len(text) > 1:
+                self.unsure = self.unsure or launcher and own is None and bool(re.search(r'\s', text))
                 letters = '' if own is None or text.startswith('--') else text[1:]
                 first = next((i for i, letter in enumerate(letters) if letter in own), -1)
                 valued = '=' not in text if own is None else 0 <= first == len(letters) - 1
@@ -2296,11 +2341,16 @@ class Floor:
                 at += 1
                 continue
             found.append(at)
+            self.unsure = self.unsure or not getattr(word, 'literal', True)
             if not self.launches(text):
+                self.unsure = self.unsure or '}' in map(str, words[at + 1:-1])
                 break
             name = Paths.fold(os.path.basename(text))
             launcher, valued, own = True, False, self.OWN_VALUED.get(name)
             at += 1
+        else:
+            self.unsure = self.unsure or launcher and name.rstrip('0123456789.') in self.STDIN_SCRIPTS and all(
+                str(w).startswith('-') or getattr(w, 'redirect', False) for w in words[found[-1] + 1:])
         return found
 
     def grammar(self, words, at):
