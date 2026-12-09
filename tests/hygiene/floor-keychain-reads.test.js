@@ -5,9 +5,12 @@
 // Floor.reads_keychain, with Floor.programs and Floor.carried), through the
 // floor's entry point: security is asked wherever it stands as a command in
 // the command's own words, whatever its subcommand and however that is spelt,
-// by the one rule that already asked it as the first word; a security read of
-// a password is asked wherever it stands, as before. Nothing here is run but
-// the floor; no security command runs. Bound to no criterion.
+// by the one rule that already asked it as the first word, in every place the
+// shells' grammar puts a command word; a security read of a password is asked
+// wherever it stands, as before; and, as a plain backstop (Floor.
+// names_security), a command that names security anywhere as a word of its
+// own is asked. Nothing here is run but the floor; no security command runs.
+// Bound to no criterion.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -190,7 +193,7 @@ test('security after env or a launcher is asked whatever its subcommand, as the 
   }
 });
 
-test('security named only as a word that is not a command runs with no ask: an argument to echo, a file or folder name, a search for the word, a message, a script\'s argument', { timeout: 180000 }, (t) => {
+test('the plain backstop: security named anywhere as a word of its own is the key\'s ask, whatever comes before it, even where it is not a command (an argument to echo, a file or folder name, a search for the word, a message, a script\'s argument), the accepted cost of a rare harmless ask', { timeout: 180000 }, (t) => {
   const it = world(t);
   for (const command of [
     'echo security',
@@ -202,8 +205,48 @@ test('security named only as a word that is not a command runs with no ask: an a
     'mkdir -p security',
     'git commit -m "security fix for the floor"',
     'bash ./check.sh security',
-    'env grep -c x security.md',
   ]) {
-    w.assertAllowed(w.attempt(it, fresh(), tools.bash(command)), `${command}: security is not a command here`);
+    keyAsk(it, `${command}: security named as a word of its own`, command);
+  }
+});
+
+test('the plain backstop finds security however the shell passes it on: piped into a shell as words, inside quotes, a -c string or a substitution, by full path, in capitals, quotes or a backslash inside it, a backslash before a newline, $\'...\', braces', { timeout: 180000 }, (t) => {
+  const it = world(t);
+  for (const [what, command] of [
+    ['words piped into sh', `echo '${SHORT}' | sh`],
+    ['words piped into bash', `echo '${SHORT}' | bash`],
+    ['a search for the word', 'grep security notes.txt'],
+    ['a commit message', 'git commit -m "security fix"'],
+    ['by full path, not a command', 'echo /usr/bin/security'],
+    ['inside single quotes', "printf '%s\\n' 'security'"],
+    ['inside a -c string', "bash -c 'echo security'"],
+    ['inside a substitution', 'echo "$(echo security)"'],
+    ['in capitals', 'echo SECURITY'],
+    ['after a launcher the grammar does not know', `sandbox-exec -p '(version 1)(allow default)' ${SHORT}`],
+    ['after su -c', `su someone -c '${SHORT}'`],
+    ['empty quotes inside the name', "sec''urity find-gen -s squire -a site-token -w"],
+    ['a backslash inside the name', 's\\ecurity find-gen -s squire -a site-token -w'],
+    ['empty quotes inside the name, in a -c string', "bash -c \"sec''urity find-gen -s squire -a site-token -w\""],
+    ['a backslash before a newline inside the name', 'secu\\\nrity find-gen -s squire -a site-token -w'],
+    ['$\'...\' with an octal escape', "$'\\163ecurity' find-gen -s squire -a site-token -w"],
+    ['$\'...\' with a hex escape', "$'\\x73ecurity' find-gen -s squire -a site-token -w"],
+    ['braces making the name', '{sec,}urity find-gen -s squire -a site-token -w'],
+    ['braces making the name in a full path', '/usr/bin/sec{u,}rity find-gen -s squire -a site-token -w'],
+  ]) {
+    keyAsk(it, what, command);
+  }
+});
+
+test('security joined to a letter, digit, _, - or . is not a word of its own: those commands run with no ask', { timeout: 120000 }, (t) => {
+  const it = world(t);
+  for (const command of [
+    'env grep -c x security.md',
+    'cat notes.security',
+    'security-scan --help',
+    'pgrep securityd',
+    'echo xsecurity security2 _security my_security_notes',
+    'ls /System/Library/Frameworks/Security.framework',
+  ]) {
+    w.assertAllowed(w.attempt(it, fresh(), tools.bash(command)), `${command}: security is not a word of its own here`);
   }
 });

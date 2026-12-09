@@ -1321,8 +1321,11 @@ class Floor:
             return 'ask:live', command, taints
         if self.target_unread(shell) or self.deploys(shell):
             return 'ask:live', command + '\n' + self.CANNOT_TELL if self.target_unread(shell) else command, taints
+        # The plain backstop: security named anywhere as a word of its own is
+        # the key's ask, whatever comes before it (Floor.names_security).
+        backstop = self.names_security(command)
         for family in ('money', 'secret', 'squire'):
-            if any(v[0] == f'ask:{family}' for v in verdicts):
+            if any(v[0] == f'ask:{family}' for v in verdicts) or family == 'secret' and backstop:
                 return f'ask:{family}', command, taints
         over = self.redirects_over(command)
         if over == 'squire' or Paths.fold(Record.NAME) in Paths.fold(command) or self.removes_record(shell):
@@ -2088,6 +2091,77 @@ class Floor:
                 if any(self.reads_keychain(segment, depth + 1, runs, launched) for segment in segments):
                     return True
         return False
+
+    # security as a word of its own: not joined to a letter, digit, _, - or .
+    # on either side (a / before it, its full path, counts).
+    SECURITY_WORD = re.compile(r'(?<![\w.-])security(?![\w.-])')
+
+    def names_security(self, command, depth=0):
+        """The plain backstop under reads_keychain, so that no further gap in
+        reading the shells' grammar can hide a Keychain read: True when
+        security stands anywhere in a command as a word of its own
+        (SECURITY_WORD), its name folded as the volume folds it. In the
+        command's whole text, inside quotes, a -c string and a substitution
+        included; and as the shell passes each word on: its quotes and
+        backslashes taken off, a backslash before a newline dropped, $'...'
+        read, braces expanded ({sec,}urity), down to the words a word
+        carries. A rare harmless command that only mentions the word (a
+        search for it, a message) is asked once."""
+        text = command.replace('\\\n', '')
+        text = re.sub(r"\$'((?:[^'\\]|\\.)*)'", lambda m: self.ansi(m.group(1)), text)
+        if any(self.SECURITY_WORD.search(Paths.fold(made)) for made in self.braces(text)):
+            return True
+        return depth < 4 and any(str(word) != command and self.names_security(str(word), depth + 1)
+                                 for segment in ShellCommand(text, discard=False).segments for word in segment)
+
+    ANSI = {'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v'}
+
+    @classmethod
+    def ansi(cls, text):
+        """The words of a $'...' quote, its escapes read as the shells read
+        them (\\n, \\x73, \\163, \\u0073, \\cX); any other escaped character
+        as itself."""
+        def one(m):
+            s = m.group(1)
+            try:
+                if s[0] in 'xuU':
+                    return chr(int(s[1:], 16))
+                if s[0] in '01234567':
+                    return chr(int(s, 8))
+            except ValueError:
+                return m.group(0)
+            if s[0] == 'c' and len(s) == 2:
+                return chr(ord(s[1]) & 31)
+            return cls.ANSI.get(s, s)
+        return re.sub(r'\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|c.|.)', one, text,
+                      flags=re.S)
+
+    @staticmethod
+    def braces(text, limit=64):
+        """What the shells' brace expansion makes of text: each {a,b} group
+        and each {x..y} run of letters or numbers, innermost first, at most
+        limit results; a group with neither is kept as written."""
+        made, out = [text], []
+        while made and len(out) < limit:
+            word = made.pop()
+            group = next((m for m in re.finditer(r'\{([^{}]*)\}', word)
+                          if ',' in m.group(1) or re.fullmatch(r'-?\d+\.\.-?\d+|[A-Za-z]\.\.[A-Za-z]', m.group(1))), None)
+            if not group:
+                out.append(word)
+                continue
+            inner = group.group(1)
+            if ',' in inner:
+                parts = inner.split(',')
+            else:
+                a, b = inner.split('..')
+                if a.lstrip('-').isdigit():
+                    step = 1 if int(b) >= int(a) else -1
+                    parts = [str(i) for i in range(int(a), int(b) + step, step)[:limit]]
+                else:
+                    step = 1 if ord(b) >= ord(a) else -1
+                    parts = [chr(i) for i in range(ord(a), ord(b) + step, step)]
+            made += [word[:group.start()] + part + word[group.end():] for part in parts][:limit]
+        return out + made[:max(0, limit - len(out))]
 
     # Programs that run the words after them as a command of their own: the
     # shells, interpreters and launchers of RUNNERS, eval (the shell's own)
