@@ -1070,7 +1070,15 @@ class Floor:
         asked, so a job is never held to have read less than it may have."""
         now = time.time()
         held = ledger.taints(session)
-        joined = bool(held['untrusted'] and held['private'])
+        # The join counts the owner's private things a command itself reads
+        # as well as those the job held before it: one command that reads a
+        # private file and sends it is the join's ask on its first run. A
+        # command's marks are what it reads as it runs; another tool's are
+        # what its answer brings in, after it has acted, so only a command's
+        # count here.
+        mine = [s for kind, s in taints if kind == 'private' and s not in held['private']] if tool == 'Bash' else []
+        private = held['private'] + mine
+        joined = bool(held['untrusted'] and private)
         family = verdict.split(':', 1)[1] if verdict.startswith('ask:') else None
         if verdict == 'adds':
             family = 'act' if held['untrusted'] else None
@@ -1094,7 +1102,7 @@ class Floor:
                 warnings.append(self.WARN['loads'].format(untrusted='; '.join(held['untrusted'])))
             elif f == 'join':
                 warnings.append(self.WARN['join'].format(untrusted='; '.join(held['untrusted']) or 'none',
-                                                         private='; '.join(held['private']) or 'none'))
+                                                         private='; '.join(private) or 'none'))
             elif f in self.WARN:
                 warnings.append(self.WARN[f])
         reason = '. '.join(warnings) + (f': {what}' if what else '.') if warnings else what
@@ -1360,14 +1368,17 @@ class Floor:
         if (not free or not plain) and not own_tool and argv[0] != 'cd' \
                 and any(self.is_floor(p) for p in paths):
             return 'ask:squire', '', []
+        # A file a program reads by naming it after @ (curl's --data-binary
+        # @file and -F name=@file) is marked as that file.
+        reads = every + [Word(str(t)[1:], getattr(t, 'literal', True)) for t in every if str(t).startswith('@')]
         changed = self.changes_existing(argv, every)
         if changed:
             # It runs as programs do; a version of each file or folder it
             # names in the owner's folder is kept first (keep_versions).
             self.keeping.extend(changed)
-            return 'act', '', self.marks(argv, every, holding=False)
+            return 'act', '', self.marks(argv, reads, holding=False)
         if argv[0] == 'cd' or not free:
-            return ('free' if argv[0] == 'cd' else 'act'), '', self.marks(argv, every, holding=False)
+            return ('free' if argv[0] == 'cd' else 'act'), '', self.marks(argv, reads, holding=False)
         verdict, operands, recursive = self.reach(argv)
         # Marked by what it reads: its operands as paths; with none named, a
         # recursive read takes in its working folder's tree, text to print
