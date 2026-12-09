@@ -1367,33 +1367,207 @@ class Floor:
         if (not free or not plain) and not own_tool and argv[0] != 'cd' \
                 and any(self.is_floor(p) for p in paths):
             return 'ask:squire', '', []
-        # A file a program reads by naming it after @ (curl's --data-binary
-        # @file and -F name=@file) is marked as that file.
-        reads = every + [Word(str(t)[1:], getattr(t, 'literal', True)) for t in every if str(t).startswith('@')]
         changed = self.changes_existing(argv, every)
         if changed:
             # It runs as programs do; a version of each file or folder it
             # names in the owner's folder is kept first (keep_versions).
             self.keeping.extend(changed)
-            return 'act', '', self.marks(argv, reads, holding=False)
+            return 'act', '', self.takes_in(argv, False)
         if argv[0] == 'cd' or not free:
-            return ('free' if argv[0] == 'cd' else 'act'), '', self.marks(argv, reads, holding=False)
-        verdict, operands, recursive = self.reach(argv)
-        # Marked by what it reads: its operands as paths; with none named, a
-        # recursive read takes in its working folder's tree, text to print
-        # the floor cannot read as plain words takes in what they name, and
-        # any other read takes in only what is piped to it.
-        if operands:
-            words = operands
-        elif recursive:
-            words = [Word('.')]
-        elif argv[0] in self.TEXT and verdict != 'free':
-            words = every
+            return ('free' if argv[0] == 'cd' else 'act'), '', self.takes_in(argv, False)
+        return 'free', '', self.takes_in(argv, True)
+
+    def takes_in(self, argv, free=None, depth=0):
+        """What one simple command takes in as it runs, with nothing else
+        done. A plain read the list resolves (free) is marked by what it
+        reads: its operands as paths; with none named, a recursive read takes
+        in its working folder's tree, text to print the floor cannot read as
+        plain words takes in what they name, and any other read takes in only
+        what is piped to it. Any other program is marked by the paths its
+        words name and by each file it reads to send (Floor.sent_files), held
+        to the private folders it names. Either way, what each command a word
+        of it carries takes in is its own too, where that command runs, read
+        as the key's ask reads it (Floor.carried): $(...) or backquotes inside
+        double quotes, <(...), a string a launcher is given."""
+        if free is None:
+            elsewhere = os.path.basename(argv[0]) in self.LISTED and not self.is_mac_command(argv[0])
+            free = argv[0] != 'cd' and self.is_free(argv) and not elsewhere
+        every = argv[1:] + [Word(t.split('=', 1)[1], getattr(t, 'literal', True)) for t in argv[1:] if '=' in t]
+        if not free:
+            taints = self.marks(argv, every + self.sent_files(argv, every), holding=False)
         else:
-            words = []
-        taints = [('untrusted' if kind == 'unresolved' else kind, s)
-                  for kind, s in self.marks(argv, words, recursive)]
-        return 'free', '', taints
+            verdict, operands, recursive = self.reach(argv)
+            if operands:
+                words = operands
+            elif recursive:
+                words = [Word('.')]
+            elif argv[0] in self.TEXT and verdict != 'free':
+                words = every
+            else:
+                words = []
+            taints = [('untrusted' if kind == 'unresolved' else kind, s)
+                      for kind, s in self.marks(argv, words, recursive)]
+        if depth < 4:
+            launched = any(self.launches(argv[at]) for at in self.programs(argv))
+            for word in argv:
+                if any(c in str(word) for c in ' \t\n;&|()`'):
+                    segments, runs = self.carried(word, launched)
+                    for segment in (segments if runs else []):
+                        taints += self.takes_in(segment, None, depth + 1)
+        return taints
+
+    def sent_files(self, argv, every):
+        """The files one simple command reads to send, found from its
+        program's own grammar (curl's and wget's manuals): curl by
+        Floor.curl_files, wget by Floor.wget_files. Any other program: a
+        word after @ names the file it reads (as curl's @file)."""
+        places = self.programs(argv)
+        at = places[-1] if places else 0
+        program = Paths.fold(os.path.basename(str(argv[at])))
+        if program == 'curl':
+            return self.curl_files(argv[at + 1:])
+        if program == 'wget':
+            return self.wget_files(argv[at + 1:])
+        return [Word(str(t)[1:], getattr(t, 'literal', True)) for t in every if str(t).startswith('@')]
+
+    # curl's short options that take a value, joined to the letter or as the
+    # next word (its manual: each written -x, --long <value>).
+    CURL_VALUED = frozenset('ACDEFHKPQTUXYbcdehmortuwxyz')
+    CURL_SHORT = {'d': '--data', 'F': '--form', 'H': '--header', 'T': '--upload-file'}
+    # curl's options whose value names a file it reads and sends, by its
+    # manual: after @ (the data options, --json, a header file); after @ or
+    # name@, where an @ comes before any = (--data-urlencode, --url-query,
+    # --variable); a form's @ or <, a comma between files, and ;headers=@;
+    # or the value itself (an upload; - and . are standard input). Each
+    # also as --expand-<option>. --data-raw and --form-string send their
+    # words as written and read no file.
+    CURL_SENDS = {'--data': 'at', '--data-ascii': 'at', '--data-binary': 'at', '--json': 'at',
+                  '--header': 'at', '--proxy-header': 'at', '--data-urlencode': 'named',
+                  '--url-query': 'named', '--variable': 'named', '--form': 'form', '--upload-file': 'file'}
+
+    def curl_files(self, words):
+        """The files curl reads to send, in every form its manual gives: a
+        short option's value joined to it or as the next word, several short
+        options run together, a long option's value as the next word (or
+        after =). A joined value of any other short option is read as the
+        separate word it stands for."""
+        found, i = [], 0
+        while i < len(words):
+            text, literal = str(words[i]), getattr(words[i], 'literal', True)
+            kind = value = None
+            if text.startswith('--'):
+                name, sep, rest = text.partition('=')
+                base = '--' + name[len('--expand-'):] if name.startswith('--expand-') else name
+                kind = self.CURL_SENDS.get(base)
+                if kind and sep:
+                    value = rest
+                elif kind and i + 1 < len(words):
+                    i += 1
+                    value, literal = str(words[i]), getattr(words[i], 'literal', True)
+            elif text.startswith('-') and len(text) > 1:
+                for at, letter in enumerate(text[1:]):
+                    if letter not in self.CURL_VALUED:
+                        continue
+                    kind = self.CURL_SENDS.get(self.CURL_SHORT.get(letter))
+                    value = text[at + 2:]
+                    if not value and i + 1 < len(words):
+                        i += 1
+                        value, literal = str(words[i]), getattr(words[i], 'literal', True)
+                    elif value and not kind:
+                        found.append(Word(value, literal))
+                    break
+            if kind and value:
+                found += [Word(name, literal) for name in self.curl_value_files(kind, value)]
+            i += 1
+        return found
+
+    @staticmethod
+    def curl_value_files(kind, value):
+        """The file names one curl value reads, by its option's kind."""
+        def unquote(text):
+            if not text.startswith('"'):
+                return text
+            out, i = [], 1
+            while i < len(text) and text[i] != '"':
+                if text[i] == '\\' and i + 1 < len(text):
+                    i += 1
+                out.append(text[i])
+                i += 1
+            return ''.join(out)
+
+        def split(text, mark):
+            parts, current, quoted, i = [], [], False, 0
+            while i < len(text):
+                c = text[i]
+                if c == '\\' and quoted and i + 1 < len(text):
+                    current.append(text[i:i + 2])
+                    i += 2
+                    continue
+                if c == '"':
+                    quoted = not quoted
+                if c == mark and not quoted:
+                    parts.append(''.join(current))
+                    current = []
+                else:
+                    current.append(c)
+                i += 1
+            return parts + [''.join(current)]
+
+        names = []
+        if kind == 'at' and value.startswith('@'):
+            names = [value[1:]]
+        elif kind == 'named':
+            at = next((i for i, c in enumerate(value) if c in '@='), None)
+            names = [value[at + 1:]] if at is not None and value[at] == '@' else []
+        elif kind == 'file':
+            names = [value]
+        elif kind == 'form' and '=' in value:
+            fields = split(value.split('=', 1)[1], ';')
+            if fields[0][:1] in ('@', '<'):
+                names += [unquote(n) for n in split(fields[0][1:], ',')]
+            for field in fields[1:]:
+                key, sep, rest = field.strip().partition('=')
+                if key.lower() == 'headers' and rest[:1] in ('@', '<'):
+                    names.append(unquote(rest[1:]))
+        return [n for n in names if n and n not in ('-', '.')]
+
+    # wget's short options that take a value (its manual), and its options
+    # that send a file's contents: --post-file and --body-file, given after
+    # = or as the next word, or as the same wgetrc command through -e.
+    WGET_VALUED = frozenset('ABDIOPQRTUXaeilotw')
+    WGET_SENDS = ('--post-file', '--body-file')
+
+    def wget_files(self, words):
+        """The files wget reads to send, in every form its manual gives."""
+        found, i = [], 0
+        while i < len(words):
+            text, literal = str(words[i]), getattr(words[i], 'literal', True)
+            command = None
+            name, sep, rest = text.partition('=')
+            if name in self.WGET_SENDS or name == '--execute':
+                value = rest if sep else (str(words[i + 1]) if i + 1 < len(words) else '')
+                literal = literal if sep or i + 1 >= len(words) else getattr(words[i + 1], 'literal', True)
+                i += 0 if sep else 1
+                if name == '--execute':
+                    command = value
+                elif value:
+                    found.append(Word(value, literal))
+            elif text.startswith('-') and not text.startswith('--') and len(text) > 1:
+                for at, letter in enumerate(text[1:]):
+                    if letter in self.WGET_VALUED:
+                        value = text[at + 2:]
+                        if not value and i + 1 < len(words):
+                            i += 1
+                            value, literal = str(words[i]), getattr(words[i], 'literal', True)
+                        command = value if letter == 'e' else None
+                        break
+            if command:
+                key, sep, value = command.partition('=')
+                if sep and key.strip().lower().replace('_', '').replace('-', '') in ('postfile', 'bodyfile') \
+                        and value.strip():
+                    found.append(Word(value.strip(), literal))
+            i += 1
+        return found
 
     def is_update_tool(self, path):
         """Squire's update tool: update.py in the floor (the installed core,
