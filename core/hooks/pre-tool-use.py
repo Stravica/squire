@@ -2164,9 +2164,17 @@ class Floor:
         return out + made[:max(0, limit - len(out))]
 
     # Programs that run the words after them as a command of their own: the
-    # shells, interpreters and launchers of RUNNERS, eval (the shell's own)
-    # and xcrun (the Mac's launcher of its developer tools).
-    LAUNCHERS = RUNNERS | {'eval', 'xcrun'}
+    # shells, interpreters and launchers of RUNNERS, eval (the shell's own),
+    # xcrun (the Mac's launcher of its developer tools), sandbox-exec (its
+    # manual: "sandbox-exec [-f profile-file] [-n profile-name] [-p
+    # profile-string] [-D key=value ...] command [arguments ...]") and su
+    # (its manual: "su [-] [-flm] [login [args]]", the args, -c among them,
+    # given to the login's shell).
+    LAUNCHERS = RUNNERS | {'eval', 'xcrun', 'sandbox-exec', 'su'}
+    # A launcher's subcommands that run the command after them (launchctl's
+    # manual: "asuser UID command [args]", "bsexec PID command [args]",
+    # "submit -l label ... -- command").
+    SUBCOMMANDS = {'launchctl': ('asuser', 'bsexec', 'submit')}
 
     def launches(self, word):
         """True when a word names a launcher, by its file name folded as the
@@ -2183,9 +2191,12 @@ class Floor:
     OPENERS = frozenset({'!', '{', '}', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'always', 'time',
                          'coproc'})
     PRECOMMANDS = frozenset({'-', 'builtin', 'noglob', 'nocorrect'})
-    # The shell's own exec and command, by their options that take a value
-    # (exec -a name; command's -p, -v and -V take none).
-    OWN_VALUED = {'exec': 'a', 'command': ''}
+    # Launchers whose manuals give the options that take a value, by those
+    # options' letters: after one, the next word is its value whatever it is
+    # (a path included). The shell's own exec -a name (command's -p, -v and
+    # -V take none); sandbox-exec -f profile-file, -n profile-name, -p
+    # profile-string, -D key=value; su's -f, -l and -m take none.
+    OWN_VALUED = {'exec': 'a', 'command': '', 'sandbox-exec': 'fnpD', 'su': ''}
 
     def programs(self, words):
         """Where a program stands in one simple command's words, by index.
@@ -2197,9 +2208,11 @@ class Floor:
         launcher's options, settings and their values. A value is a number
         or a time (timeout 5, nice -n 5), or the word after a lone option
         (sudo -u someone, env -u NAME) unless it names a program the Mac's
-        /bin or /usr/bin holds (xargs -0 grep) or a path; after the shell's
-        own exec or command, only exec's -a takes one."""
-        found, launcher, valued, own, at = [], False, False, None, 0
+        /bin or /usr/bin holds (xargs -0 grep) or a path; after a launcher
+        whose manual gives its valued options (OWN_VALUED), only those take
+        one, and it is the next word whatever it is. A launcher's
+        subcommand that runs the command after it (SUBCOMMANDS) is passed."""
+        found, launcher, valued, own, name, at = [], False, False, None, '', 0
         while at < len(words):
             word, text = words[at], str(words[at])
             if getattr(word, 'redirect', False):
@@ -2218,17 +2231,19 @@ class Floor:
                 if past > at:
                     at = past
                     continue
-            elif text in self.PRECOMMANDS:
+            elif text in self.PRECOMMANDS or text in self.SUBCOMMANDS.get(name, ()):
                 at += 1
                 continue
-            if launcher and '/' not in text and (text[:1].isdigit() or valued and not self.is_mac_command(text)):
+            if launcher and (valued and own is not None or '/' not in text and (
+                    text[:1].isdigit() or valued and not self.is_mac_command(text))):
                 valued = False
                 at += 1
                 continue
             found.append(at)
             if not self.launches(text):
                 break
-            launcher, valued, own = True, False, self.OWN_VALUED.get(text)
+            name = Paths.fold(os.path.basename(text))
+            launcher, valued, own = True, False, self.OWN_VALUED.get(name)
             at += 1
         return found
 
