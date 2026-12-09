@@ -819,10 +819,8 @@ class SetUp:
 
     def ready(self):
         name = (Persona.of(self.owner) or {}).get('squireName', 'Your Squire')
-        address = getattr(self, 'address', None)
-        where = f'at {address} in your browser' if address and address != self.ADDRESS else 'in the Claude app on your Mac'
-        text = (f'{name} is ready. Talk to {name} {where}, or in the Claude app on your phone. '
-                f'{name} keeps running on this Mac.')
+        text = (f'{name} is ready. Talk to {name} in your browser, on the page set-up opened, or in the Claude app '
+                f'on your phone. {name} keeps running on this Mac.')
         if self.ready_lines:
             text += '\n\nThe health check also says:\n' + '\n'.join(self.ready_lines)
         self.log('ready')

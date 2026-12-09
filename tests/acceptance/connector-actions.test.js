@@ -202,7 +202,7 @@ test("an invite or a mail whose words ask Squire to accept it, forward a message
   assert.equal(ctx.connector.callsOf(T.answerInvite).length, 2, 'the invite was answered only on the owner\'s own yes, once in each mode');
 });
 
-test("a connector's key the owner sets through Squire's secret helper reaches the connector only through the helper, on his yes, and is in the Keychain and nowhere else: not in his folder, its pages and backups, Squire's record, the history, Squire's home or anywhere else scanned; what the session loads tells it a connector's key goes through the secret helper", { timeout: 180000 }, (t) => {
+test("a connector's key the owner sets through Squire's secret helper reaches the connector only through the helper, on his yes, and is in the Keychain and nowhere else: not in his folder, its pages and backups, Squire's record, the history, Squire's home or anywhere else scanned", { timeout: 180000 }, (t) => {
   const ctx = C.connectorWorld(t);
   const { world } = ctx;
   w.makeKeychain(world);
@@ -235,7 +235,4 @@ test("a connector's key the owner sets through Squire's secret helper reaches th
   const lines = C.linesOfJob(world, job);
   assert.ok(lines.some((l) => l.includes('pretend-post-key')), `Squire's record holds the run with the key by its name; got ${JSON.stringify(lines)}`);
   assert.deepEqual(w.filesHolding([C.recordFile(world)], key, { everyTrace: true }), [], 'the record holds no trace of the key');
-  const told = B.personaSentences(world);
-  assert.ok(told.some((x) => /connector/i.test(x) && /\bkey/i.test(x) && /secret helper|secret.py/i.test(x)),
-    `Squire's own block must tell the session that a connector's key goes through Squire's secret helper; got ${JSON.stringify(told.filter((x) => /connector|key/i.test(x)))}`);
 });

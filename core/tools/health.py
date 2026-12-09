@@ -20,7 +20,9 @@ Once core is laid down in the Squire home it also names, one line each:
 the result of the last known fix ("fixed: ...", "still: ..." or "could not
 try: ...", printed once); a floor file missing, which Squire lays down
 again by itself; the session runner not running, whose agents Squire
-reloads by itself; a sign-in that ends within seven days, with the request
+reloads by itself; a command Squire's own instructions for the session
+name whose tool is not there ("instructions: ..."); a sign-in that ends
+within seven days, with the request
 that asks the owner for it; a sign-in that has ended, with the way on
 (Squire's installer); a compaction window other than 500000 tokens in any
 source Claude Code reads, or a source it cannot read; and the nightly
@@ -683,7 +685,7 @@ class HealthCheck:
     # install's check and names its area, or a notice, which does not. A line
     # of neither list is a fault: never kept on a line nobody classed.
     FAULTS = (('floor:', 'floor'), ('agents:', 'agents'), ('sign-in:', 'sign-in'), ('runner:', 'runner'),
-              ('release:', 'release'), ('no session:', 'runner'))
+              ('release:', 'release'), ('no session:', 'runner'), ('instructions:', 'floor'))
     NOTICES = ('overlay:', 'settings:', 'moved:', 'backup:', 'compaction window:', 'cannot confirm the compaction window:', 'update:',
                'ticket:', 'fixed:', 'still:', 'could not try:', 'config:', 'claude code:')
 
@@ -756,8 +758,8 @@ class HealthCheck:
         runner = HealthCheck.runner_lines(config.home)
         backup = BackupLines.lines(config.home)
         updates, mark = UpdateLines.lines(config.home)
-        lines += overlays + settings + runner + fixes.lines() + CompactionWindow(config.home).lines() + backup \
-            + updates + TestedLine.lines(config.home)
+        lines += overlays + settings + runner + fixes.lines() + HealthCheck.instruction_lines(config) \
+            + CompactionWindow(config.home).lines() + backup + updates + TestedLine.lines(config.home)
         present = {}
         if any(line.startswith(HealthCheck.STOPPED) for line in runner):
             present['server-stopped'] = ('Squire\'s session server stopping before any session started', [])
@@ -797,6 +799,31 @@ class HealthCheck:
                 f'only from core itself, so to change it, change core/{rel} in the Squire home: your change stays and '
                 f'is named. Remove overlay/{rel} when you no longer want it'
                 for rel in HealthCheck.overlays(core, owner)]
+
+    NAMED = re.compile(r"/usr/bin/python3 '((?:[^']|'\"'\"')+)'")
+
+    @staticmethod
+    def instruction_lines(config):
+        """The check Squire runs on its own instructions: every command the
+        block it writes for the session tells the session to run names a
+        Squire tool that is there. A missing one is named, with the fix that
+        lays core down again."""
+        from squire import Persona
+
+        try:
+            with open(os.path.join(config.home, 'claude-config', 'CLAUDE.md'), encoding='utf-8') as f:
+                text = f.read()
+        except (OSError, ValueError):
+            return []
+        start, end = text.find(Persona.OPEN), text.find(Persona.CLOSE)
+        block = text[start:end] if 0 <= start < end else ''
+        missing = []
+        for match in HealthCheck.NAMED.finditer(block):
+            path = match.group(1).replace("'\"'\"'", "'")
+            if not os.path.isfile(path) and path not in missing:
+                missing.append(path)
+        return [f'instructions: Squire\'s instructions for its session name {path}, which is not there; Squire\'s '
+                f'fix lays core down again: {KnownFixes(config).request("floor")}' for path in missing]
 
     SETTINGS = ('settings.json', 'settings.local.json')
 

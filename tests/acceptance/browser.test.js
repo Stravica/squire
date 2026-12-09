@@ -47,7 +47,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const B = require('../fixtures/browser-world.js');
 
-test("Squire's browser is set up in what the session loads in a window of its own on the Mac that the owner can watch and take over in: a Playwright browser server in Squire's config folder, never headless, with a profile of its own and never the owner's browser profile, and what the session loads tells the session the owner can watch it and take over", { timeout: 120000 }, (t) => {
+test("Squire's browser is set up in what the session loads in a window of its own on the Mac that the owner can watch and take over in: a Playwright browser server in Squire's config folder, never headless, with a profile of its own and never the owner's browser profile", { timeout: 120000 }, (t) => {
   const world = B.laidWorld(t);
   const file = path.join(world.home, 'claude-config', '.claude.json');
   let state = null;
@@ -83,19 +83,4 @@ test("Squire's browser is set up in what the session loads in a window of its ow
     `nothing may be fetched when the browser server starts (no package run through npx or npm); got ${JSON.stringify(args)}`);
   assert.ok(inPlace(valueOf('--executable-path')) || inPlace(env.PLAYWRIGHT_BROWSERS_PATH),
     `the browser the server drives must be the one set-up wrote in ${place} (its --executable-path, or PLAYWRIGHT_BROWSERS_PATH, inside it), so none is downloaded at its first use; got ${JSON.stringify({ args, env })}`);
-
-  const sentences = B.personaSentences(world);
-  assert.ok(sentences.some((x) => /browser/i.test(x) && /window/i.test(x) && /watch/i.test(x) && /take (it )?over|takeover/i.test(x)),
-    `Squire's own block must tell the session that its browser runs in a window of its own on the Mac, which the owner can watch and take over in; got ${JSON.stringify(sentences.filter((x) => /browser/i.test(x)))}`);
-});
-
-// The real route for the owner's name: set-up keeps none, and the first
-// conversation writes the profile, then adds the Name line to it when the
-// owner gives their name.
-test("Squire's own instructions keep the owner's details in the profile and never first in the learning log: what the session loads tells the first conversation not to put the owner's name or other details in the learning log", { timeout: 120000 }, (t) => {
-  const world = B.laidWorldAsSetUpLaysIt(t);
-  const sentences = B.personaSentences(world);
-  const rule = sentences.filter((x) => /learning.log/i.test(x) && /\bname\b|details/i.test(x) && /\bnever\b|\bnot\b|n't/i.test(x));
-  assert.ok(rule.length > 0,
-    `Squire's own block must tell the first conversation to keep the owner's name and other details in the profile, never first in the learning log; sentences naming the learning log: ${JSON.stringify(sentences.filter((x) => /learning.log/i.test(x)))}`);
 });

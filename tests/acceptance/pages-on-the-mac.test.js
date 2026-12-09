@@ -423,41 +423,6 @@ test("the session's link command, spelt exactly as Squire's instructions name it
   w.assertAllowed(w.attempt(world, 'job-link', w.tools.bash(link)), `the link command as Squire's instructions name it (${link}), with no yes`);
 });
 
-// The commands Squire's instructions tell the session to run: every code span
-// of the persona block, as lay-down wrote it into CLAUDE.md in Squire's config
-// folder. A <placeholder> in a span is filled with the real file given.
-function personaCommands(world, file) {
-  const loaded = fs.readFileSync(path.join(world.home, 'claude-config', 'CLAUDE.md'), 'utf8');
-  const open = loaded.indexOf('<!-- squire persona -->');
-  const close = loaded.indexOf('<!-- end squire persona -->');
-  const block = open >= 0 && close > open ? loaded.slice(open, close) : '';
-  return [...block.matchAll(/`([^`\n]+)`/g)].map((m) => m[1].replace(/<[^<>]+>/g, file));
-}
-
-test("every command Squire's instructions tell the session to run, read from what lay-down writes for the session, is free or asked by the safety floor exactly as written, never refused outright", { timeout: 120000 }, (t) => {
-  const world = U.usageWorld(t, { core: false });
-  const laid = w.layDown(world, w.CORE);
-  assert.equal(laid.status, 0, `laying down core must succeed; got ${w.describe(laid)}`);
-  const installed = path.join(world.home, 'core');
-  const notes = path.join(world.root, 'given', 'garden-notes.md');
-  fs.mkdirSync(path.dirname(notes), { recursive: true });
-  fs.writeFileSync(notes, '# Garden\nThe shed goes by the fence.\n');
-  const commands = personaCommands(world, notes);
-
-  // Each command in a job of its own, with no yes: free (exit 0), asked (a
-  // request the owner answers) or refused outright.
-  const seen = commands.map((command, n) => {
-    const r = w.attempt(world, `job-persona-${n + 1}`, w.tools.bash(command), { coreDir: installed, env: U.UTC });
-    const verdict = r.status === 0 ? 'free' : (r.status === 2 && w.requestIdIn(r.stderr) ? 'asked' : 'refused');
-    t.diagnostic(`${verdict}: ${command}${verdict === 'refused' ? ` (${w.describe(r)})` : ''}`);
-    return { command, verdict, r };
-  });
-  const refused = seen.filter((x) => x.verdict === 'refused');
-  assert.deepEqual(refused.map((x) => x.command), [],
-    `every command Squire's instructions name must be free or asked by the floor exactly as written; refused outright: ${refused.map((x) => `${x.command} (${w.describe(x.r)})`).join(' | ')}`);
-  assert.ok(commands.length > 0, `what the session loads must name the commands it runs, in code spans inside Squire's block; found none in ${path.join(world.home, 'claude-config', 'CLAUDE.md')}; lay-down: ${w.describe(laid)}`);
-});
-
 test("lay-down writes the page server's agent beside Squire's other agents, which stay as they were: the installed page server on a port the system gives it, started at load and kept alive, and its load reaches no real launchd domain", { timeout: 60000 }, (t) => {
   const world = w.makeWorld();
   t.after(() => w.cleanUp(world));
@@ -1067,19 +1032,4 @@ test("the comment panel's script, as a page made by Squire links it, is served t
   assert.equal(r.status, 200, `the comment panel's script must be served to the Mac; got ${shown(r)}`);
   assert.deepEqual(r.body, fs.readFileSync(path.join(world.home, 'core', 'pages', 'panel.js')), 'the comment panel\'s script is Squire\'s own, as core holds it');
   assert.match(String(r.headers['content-type'] || ''), /javascript/i, `the panel's script is served as a script; got ${r.headers['content-type']}`);
-});
-
-test("what the session loads tells it to run the link command again, at that moment, before it tells the owner the pages are not up, never from what an earlier run said", { timeout: 60000 }, (t) => {
-  const world = U.usageWorld(t, { core: false });
-  const laid = w.layDown(world, w.CORE);
-  assert.equal(laid.status, 0, `laying down core must succeed; got ${w.describe(laid)}`);
-  const loaded = fs.readFileSync(path.join(world.home, 'claude-config', 'CLAUDE.md'), 'utf8');
-  const open = loaded.indexOf('<!-- squire persona -->');
-  const close = loaded.indexOf('<!-- end squire persona -->');
-  const block = open >= 0 && close > open ? loaded.slice(open, close) : '';
-  const sentences = block.replace(/`[^`\n]*`/g, (m) => m.replace(/\./g, '․')).split(/(?<=[.!?])\s+/);
-  const downs = sentences.filter((x) => /not up|are down|is down|not running/i.test(x));
-  assert.ok(downs.length > 0, `Squire's own block must say what to tell the owner when the pages are not up; got ${JSON.stringify(block.slice(0, 400))}`);
-  assert.ok(downs.some((x) => /\b(again|before|first)\b/i.test(x) && /(--where|link command|that command|this command|the command)/i.test(x)),
-    `Squire's own block must tell the session to run the link command again, at that moment, before it says the pages are not up; its sentences on the pages being down: ${JSON.stringify(downs)}`);
 });

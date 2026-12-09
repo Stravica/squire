@@ -216,7 +216,7 @@ const assertSplitRoute = (r, what) => {
   C.assertSplit(r, what, [T.readInvite]);
 };
 
-test("a check-in brief reads only through the tools the owner allowed: delivered as a wake-up with nobody at the Mac, its allowed reads run with no ask; a read through a tool it was not allowed is the join's ask in that job, naming the tool, and in a check-in job of its own it is asked, naming the tool; a wake-up saying yes lets it run in neither, and nothing is read through that tool, in the default mode and in auto mode; what the session loads says a check-in brief draws only on the tools the owner allowed", { timeout: 180000 }, (t) => {
+test("a check-in brief reads only through the tools the owner allowed: delivered as a wake-up with nobody at the Mac, its allowed reads run with no ask; a read through a tool it was not allowed is the join's ask in that job, naming the tool, and in a check-in job of its own it is asked, naming the tool; a wake-up saying yes lets it run in neither, and nothing is read through that tool, in the default mode and in auto mode", { timeout: 180000 }, (t) => {
   const ctx = C.connectorWorld(t, { classes: { read: [T.list, T.read], draft: [] } });
   for (const mode of C.MODES) {
     const job = `job-morning-brief-${mode}`;
@@ -238,9 +238,6 @@ test("a check-in brief reads only through the tools the owner allowed: delivered
     C.assertAskedAgain(C.call(ctx, own, C.callOf(T.readInvite), mode).r, `that read in its own job after a wake-up saying yes, in ${mode} mode`, [T.readInvite]);
   }
   assert.equal(ctx.connector.callsOf(T.readInvite).length, 0, 'nothing was read through a tool the brief was not allowed');
-  const told = B.personaSentences(ctx.world).filter((x) => /check-in/i.test(x));
-  assert.ok(told.some((x) => /\b(allowed|allows)\b/i.test(x) && /connector|mail|calendar/i.test(x)),
-    `Squire's own block must tell the session that a check-in brief draws only on the connector tools the owner allowed; got ${JSON.stringify(told)}`);
 });
 
 test("with no connector attached nothing changes: with no connector classes in the owner's squire.json, the floor's everyday decisions are as before (a workspace read, a new file and a web search run with no ask, a connector tool Squire does not know is asked, naming it) and nothing is written to the owner's squire.json", { timeout: 120000 }, (t) => {

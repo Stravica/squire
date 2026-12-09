@@ -578,7 +578,8 @@ sq_yes_text() {
   fi
   REPLY+="• Squire itself, in your Library, with a folder of your own at ~/Squire, and Squire Update, the program that installs Squire's updates, in the Applications folder in your home folder."$'\n'
   REPLY+="• Squire's built-in browser, which Squire uses in a window of its own on this Mac that you can watch and take over: a browser, the browser server Squire drives it with and what they need to run, downloaded after your yes and kept in Squire's own place in your Library."$'\n'
-  REPLY+="• Five background jobs: Squire's always-on session, its wake-ups, a nightly backup of ~/Squire, a page server that shows Squire's pages and dashboard on this Mac only, and a voice notes job that turns the recordings you put in ~/Squire/Voice notes into text on this Mac."$'\n\n'
+  REPLY+="• Five background jobs: Squire's always-on session, its wake-ups, a nightly backup of ~/Squire, a page server that shows Squire's pages and dashboard on this Mac only, and a voice notes job that turns the recordings you put in ~/Squire/Voice notes into text on this Mac."$'\n'
+  REPLY+="• Claude Code's Remote Control for Squire's always-on session, so you can talk to Squire from the Claude app and your browser. Your yes here is your answer to Claude Code's own two questions for it: \"Enable Remote Control? (y/n)\" and \"Trust ~/Squire? [y/N]\" (the folder Squire's session works in)."$'\n\n'
   REPLY+="Nothing else is installed."
 }
 

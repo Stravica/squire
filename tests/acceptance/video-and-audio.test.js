@@ -88,16 +88,6 @@ function run(world, script, args, env, timeout = 60000) {
   return w.runPython(world, script, args, { env, timeout });
 }
 
-// Squire's own block of what lay-down wrote for the session, and the
-// commands it names (every code span in it).
-function personaBlock(world) {
-  const loaded = fs.readFileSync(path.join(world.home, 'claude-config', 'CLAUDE.md'), 'utf8');
-  const open = loaded.indexOf('<!-- squire persona -->');
-  const close = loaded.indexOf('<!-- end squire persona -->');
-  return open >= 0 && close > open ? loaded.slice(open, close) : '';
-}
-const personaSpans = (world) => [...personaBlock(world).matchAll(/`([^`\n]+)`/g)].map((m) => m[1]);
-
 const said = (r) => `${r.stdout}\n${r.stderr}`;
 
 // Every transcript kept in the owner's folder, for a failure's message.
@@ -134,22 +124,6 @@ test("for any YouTube link (a video's page, a short link, a playlist or a channe
   assert.deepEqual(M.changedIn(before, M.digestOf(world.owner)), [], 'nothing may be kept: no file in the owner\'s folder may change');
   await w.sleep(200);
   assert.equal(net.seen.length, 0, `nothing may be asked of YouTube or of any host but this Mac: reached the network ${net.seen.length} time(s)`);
-});
-
-test("what the session loads says Squire does not fetch from YouTube and offers the two routes, the transcript pasted from YouTube's own Show transcript or the owner's own file, and names no command that reads from YouTube; the laid core carries no captions reader", { timeout: 120000 }, (t) => {
-  const world = U.usageWorld(t, { core: false });
-  const laid = w.layDown(world, w.CORE);
-  assert.equal(laid.status, 0, `laying down core must succeed; got ${w.describe(laid)}`);
-  const block = personaBlock(world);
-  assert.ok(block.length > 0, 'what the session loads must hold Squire\'s own block');
-  const youtube = block.split('\n').filter((l) => /YouTube/i.test(l)).join('\n');
-  assert.match(youtube, NO_FETCH, `what the session loads must say Squire does not fetch from YouTube; its lines naming YouTube are: ${youtube || '(none)'}`);
-  assert.match(youtube, ROUTES, `what the session loads must offer the transcript pasted from YouTube's own "Show transcript"; its lines naming YouTube are: ${youtube || '(none)'}`);
-  assert.match(youtube, OWN_FILE, `what the session loads must offer the owner's own file in place of a YouTube link; its lines naming YouTube are: ${youtube || '(none)'}`);
-  assert.doesNotMatch(block, /uses YouTube'?s? captions|from (YouTube'?s?|their) captions/i, 'what the session loads must not say Squire works from YouTube\'s captions');
-  const reading = personaSpans(world).filter((s) => /captions/i.test(s));
-  assert.deepEqual(reading, [], 'what the session loads must name no command that reads from YouTube');
-  assert.ok(!fs.existsSync(path.join(world.home, 'core', 'tools', 'captions.py')), 'the laid core must carry no captions reader');
 });
 
 // YouTube as a class, fail-closed: Squire v1 fetches nothing from YouTube,

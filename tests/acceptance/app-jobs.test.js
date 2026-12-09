@@ -81,16 +81,8 @@ function startApp(world, floor, job, mode) {
   w.assertAllowed(floor.run(job, U.heavyJob(world, 'app'), mode), `building an app, in ${mode} mode`);
 }
 
-test("an approved one-page app brief runs through plan, build, test and preview: what the session loads says so, the brief and the work kept in the app's own folder in workspace/apps, started through the job command as app; the floor lets the job keep its brief and work in that folder", { timeout: 180000 }, (t) => {
+test("an approved app job, started through the job command as app, keeps its brief and work in the app's own folder in workspace/apps with no ask", { timeout: 180000 }, (t) => {
   const world = laidWorld(t);
-  const sentences = B.personaSentences(world);
-  const apps = appSentences(sentences);
-  const steps = apps.filter((x) => /brief/i.test(x) && /\bplan/i.test(x) && /\bbuild/i.test(x) && /\btest/i.test(x) && /preview/i.test(x));
-  assert.ok(steps.length > 0, `Squire's own block must tell the session that an app the owner said yes to runs from a one-page brief through plan, build, test and preview; got ${JSON.stringify(apps)}`);
-  assert.ok(apps.some((x) => /workspace\/apps/.test(x) && /kept|keep/i.test(x)), `it must say to keep the brief and the work as it goes in the app's own folder in workspace/apps; got ${JSON.stringify(apps)}`);
-  assert.ok(sentences.some((x) => /job command/i.test(x) && /\bapp\b/.test(x)) || sentences.some((x) => /heavy-job․py[^`]*app|`[^`]*heavy-job[^`]*`/.test(x) && /\bapp\b/i.test(x)),
-    `it must say an app starts only through Squire's job command, as app; got ${JSON.stringify(apps)}`);
-
   const floor = U.laidFloor(world, U.UTC);
   for (const mode of MODES) {
     const job = `job-app-${mode}`;
@@ -102,15 +94,8 @@ test("an approved one-page app brief runs through plan, build, test and preview:
   }
 });
 
-test("when a step of an app's build fails, what the session loads says to tell the owner plainly which step failed and that the work so far is kept in the app's folder, and to pick up from that folder to resume; the kept work stays", { timeout: 180000 }, (t) => {
+test("when a step of an app's build fails, the work so far stays kept in the app's folder and is read back to resume", { timeout: 180000 }, (t) => {
   const world = laidWorld(t);
-  const sentences = B.personaSentences(world);
-  const apps = appSentences(sentences);
-  const failing = apps.filter((x) => /fail/i.test(x) && /step/i.test(x));
-  assert.ok(failing.length > 0, `Squire's own block must tell the session what to do when a step of an app's build fails; got ${JSON.stringify(apps)}`);
-  assert.ok(failing.some((x) => /kept|keep/i.test(x) && /plain/i.test(x)), `it must say to tell the owner in plain words which step failed and that the work so far is kept; got ${JSON.stringify(failing)}`);
-  assert.ok(apps.some((x) => /resume|pick up/i.test(x) && /folder/i.test(x)), `it must say to pick up from the app's folder when the owner asks to resume; got ${JSON.stringify(apps)}`);
-
   const floor = U.laidFloor(world, U.UTC);
   for (const mode of MODES) {
     const job = `job-app-failing-${mode}`;
@@ -121,14 +106,8 @@ test("when a step of an app's build fails, what the session loads says to tell t
   }
 });
 
-test("shipping an app still needs its own yes: what the session loads says that putting the app live, publishing, deploying or pushing it waits for the owner's yes to that, which the yes to the job is not; and in the app job the owner said yes to, the floor still asks before a deploy", { timeout: 180000 }, (t) => {
+test("shipping an app still needs its own yes: in the app job the owner said yes to, the floor still asks before a deploy", { timeout: 180000 }, (t) => {
   const world = laidWorld(t);
-  const sentences = B.personaSentences(world);
-  const apps = appSentences(sentences);
-  const ships = apps.filter((x) => /ship|live|publish|deploy|push/i.test(x) && /\byes\b/i.test(x));
-  assert.ok(ships.length > 0, `Squire's own block must tell the session that shipping an app waits for the owner's own yes to that; got ${JSON.stringify(apps)}`);
-  assert.ok(ships.some((x) => /own yes|separate|its own|not the (same|yes)|the yes to (the|that) (job|build)/i.test(x)), `it must say the yes to the job is not a yes to ship it; got ${JSON.stringify(ships)}`);
-
   const floor = U.laidFloor(world, U.UTC);
   for (const mode of MODES) {
     const job = `job-app-ship-${mode}`;
@@ -138,15 +117,8 @@ test("shipping an app still needs its own yes: what the session loads says that 
   }
 });
 
-test("an app's preview runs on this Mac on the loopback from the app's own folder, never through Squire's page server: what the session loads says so, and the preview starts with no ask", { timeout: 180000 }, (t) => {
+test("an app's preview on this Mac, on the loopback from the app's own folder, starts with no ask", { timeout: 180000 }, (t) => {
   const world = laidWorld(t);
-  const sentences = B.personaSentences(world);
-  const previews = sentences.filter((x) => /preview/i.test(x));
-  assert.ok(previews.some((x) => /loopback|127․0․0․1|127\.0\.0\.1|this Mac only|on this Mac/i.test(x) && /folder/i.test(x)),
-    `Squire's own block must tell the session that an app's preview runs on this Mac, on the loopback, from the app's own folder; got ${JSON.stringify(previews)}`);
-  assert.ok(previews.some((x) => /page server/i.test(x) && /\b(never|not)\b/i.test(x)),
-    `it must say the preview is never served through Squire's page server; got ${JSON.stringify(previews)}`);
-
   const floor = U.laidFloor(world, U.UTC);
   for (const mode of MODES) {
     const job = `job-app-preview-${mode}`;

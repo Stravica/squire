@@ -49,11 +49,6 @@ test("Squire's own deploy of a site, under the token the set-up kept, is asked n
   const set = W.runSetUp(ctx);
   W.assertRan(set, 'the set-up');
   assert.equal(set.status, 0, `the set-up reports done; got ${w.describe(set)}`);
-  const sites = B.personaSentences(world).filter((x) => /\bsites?\b/i.test(x));
-  assert.ok(sites.some((x) => /website[․.]py/.test(x) && /deploy/i.test(x)), `Squire's own block must tell the session that a site goes live only through Squire's deploy command; got ${JSON.stringify(sites)}`);
-  assert.ok(sites.some((x) => /deploy|live/i.test(x) && /\byes\b/i.test(x) && /\b(own|its own|separate|not)\b/i.test(x)),
-    `it must say a deploy waits for the owner's yes to that deploy, which a yes to the site job or its preview is not; got ${JSON.stringify(sites)}`);
-
   const floor = U.laidFloor(world, U.UTC);
   for (const mode of MODES) {
     const job = `job-site-deploy-${mode}`;

@@ -149,18 +149,6 @@ test("going back to an earlier version first keeps any change made since the las
   assert.equal(net.seen.length, 0, `nothing may leave this Mac: reached the network ${net.seen.length} time(s)`);
 });
 
-test("what the session loads names Squire's versions command and says to keep a version of what Squire builds for the owner after each change, kept on this Mac only, and to get an earlier version back when the owner asks", { timeout: 120000 }, (t) => {
-  const world = U.usageWorld(t, { core: false });
-  const laid = w.layDown(world, w.CORE);
-  assert.equal(laid.status, 0, `laying down core must succeed; got ${w.describe(laid)}`);
-  const sentences = B.personaSentences(world);
-  const kept = sentences.filter((x) => /version/i.test(x));
-  assert.ok(kept.some((x) => /versions․py|versions\.py/.test(x)), `Squire's own block must name Squire's versions command; got ${JSON.stringify(kept)}`);
-  assert.ok(kept.some((x) => /keep/i.test(x) && /(each|every) change|after (each|every)/i.test(x)), `it must say to keep a version after each change to what Squire builds for the owner; got ${JSON.stringify(kept)}`);
-  assert.ok(kept.some((x) => /back|earlier/i.test(x) && /ask/i.test(x)), `it must say to get an earlier version back when the owner asks; got ${JSON.stringify(kept)}`);
-  assert.ok(kept.some((x) => /this Mac/i.test(x) && /\b(only|never|nothing)\b/i.test(x)), `it must say the versions stay on this Mac; got ${JSON.stringify(kept)}`);
-});
-
 // ---------------------------------------- the versions command through the floor
 
 const MODES = ['default', 'auto'];

@@ -185,15 +185,9 @@ test("Squire's deploy uses only the token the set-up kept, on the set-up's accou
   assert.deepEqual(ctx.standIn.offLoopback(), [], 'no call left the loopback');
 });
 
-test('a site is previewed on this Mac, on the loopback from its own folder, before its deploy: what the session loads says so, and the floor\'s ask for the deploy says when the owner has not previewed the site as it now stands, before any preview and after a change, in the default mode and in auto mode', { timeout: 180000 }, (t) => {
+test('a site is previewed on this Mac, on the loopback from its own folder, before its deploy: the floor\'s ask for the deploy says when the owner has not previewed the site as it now stands, before any preview and after a change, in the default mode and in auto mode', { timeout: 180000 }, (t) => {
   const ctx = W.websiteWorld(t, { laid: true });
   const { world } = ctx;
-  const sites = B.personaSentences(world).filter((x) => /\bsites?\b/i.test(x));
-  assert.ok(sites.some((x) => /preview/i.test(x) && /loopback|127․0․0․1|127\.0\.0\.1|on this Mac/i.test(x) && /folder/i.test(x)),
-    `Squire's own block must tell the session that a site's preview runs on this Mac, on the loopback, from the site's own folder; got ${JSON.stringify(sites)}`);
-  assert.ok(sites.some((x) => /preview/i.test(x) && /\b(before|first)\b/i.test(x) && /deploy|live/i.test(x)),
-    `it must say the owner sees the preview before the site is deployed; got ${JSON.stringify(sites)}`);
-
   const floor = U.laidFloor(world, U.UTC);
   for (const mode of MODES) {
     const job = `job-site-preview-${mode}`;

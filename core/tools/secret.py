@@ -50,6 +50,15 @@ class SecretHelper:
     KNOWN = ('cloudflare-set-up', 'cloudflare-deploy')
     NAME = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')
     WINDOW_WITHIN = 900
+    # How to make a key Squire knows by name, shown in its window.
+    HOW = {
+        'cloudflare-set-up': (
+            'To make it: sign in at dash.cloudflare.com, choose Manage account, then Account API Tokens, then Create '
+            'Token, and make a custom token on your account with two permissions, Account API Tokens Write and '
+            'Billing Read, and a short life (a day is plenty). Squire removes it from your account once set-up is '
+            'done. Your account id, which set-up also needs, is the 32 letters and digits just after '
+            'dash.cloudflare.com/ in your browser\'s address bar once you are signed in.'),
+    }
 
     def __init__(self, config):
         from squire import SquireError
@@ -144,7 +153,8 @@ class SecretHelper:
         any command line."""
         from squire import System
 
-        text = (f'Squire needs {purpose}.\n\nType or paste it here. It goes straight into your Mac\'s Keychain as '
+        how = f'{cls.HOW[name]}\n\n' if name in cls.HOW else ''
+        text = (f'Squire needs {purpose}.\n\n{how}Type or paste it here. It goes straight into your Mac\'s Keychain as '
                 f'"{name}": Claude never sees it and it never goes in the chat.')
         lines = ['on run argv', 'activate',
                  'set r to display dialog (item 2 of argv) with title (item 1 of argv) default answer "" '

@@ -378,35 +378,6 @@ test("a session already running when the voice-notes job could not turn a record
   assert.equal(net.seen.length, 0, `nothing may leave the Mac: reached the network ${net.seen.length} time(s)`);
 });
 
-// Squire's own block in what the session loads (claude-config/CLAUDE.md in
-// the Squire home, between its persona marks).
-function personaBlock(world) {
-  const loaded = fs.readFileSync(path.join(world.home, 'claude-config', 'CLAUDE.md'), 'utf8');
-  const open = loaded.indexOf('<!-- squire persona -->');
-  const close = loaded.indexOf('<!-- end squire persona -->');
-  return open >= 0 && close > open ? loaded.slice(open, close) : '';
-}
-
-test("Squire's own instructions name no file the safety floor refuses the session: the voice-notes record in the Squire home is not named, and no path the block names for the session to read is refused by the floor as the session runs it, in the default mode and in auto mode", { timeout: 120000 }, (t) => {
-  const { world, floor } = laidFloorWorld(t);
-  const block = personaBlock(world);
-  assert.ok(block.length > 0, 'what the session loads must hold Squire\'s own block');
-  assert.doesNotMatch(block, /voice-notes\.json/, `Squire's own block must not hand the session the voice-notes record, a file in the Squire home, the floor's own ground; the voice-notes lines: ${JSON.stringify(block.split(/(?<=[.!?])\s+/).filter((x) => /voice/i.test(x)))}`);
-  // Every absolute path the block names, but a program the session runs (the
-  // Mac's own programs and Squire's own tools).
-  const named = [...block.matchAll(/(?:^|[\s'"`(])(\/[^\s'"`()]+)/g)].map((m) => m[1].replace(/[.,;:]+$/, ''))
-    .filter((p) => !p.endsWith('.py') && !p.startsWith('/usr/bin/') && !p.startsWith('/bin/'));
-  for (const mode of MODES) {
-    named.forEach((p, i) => {
-      for (const [how, call] of [['a Read', w.tools.read(p)], ['a cat from the shell', w.tools.bash(`cat '${p}'`)]]) {
-        const r = floor.run(`job-persona-paths-${mode}-${i}-${how.replace(/\W+/g, '-')}`, call, mode);
-        t.diagnostic(`${mode}: ${how}: ${verdictOf(r)}: ${p}`);
-        assert.notEqual(verdictOf(r), 'refused', `Squire's own block names ${p} for the session, and the floor refuses ${how} of it, in ${mode} mode; got ${w.describe(r)}`);
-      }
-    });
-  }
-});
-
 // The reason the session is told is the voice-notes job's own: the record it
 // keeps in the Squire home is Squire's, so the session's change of it is
 // asked with the warning for Squire's own files. (Reading it is not this

@@ -169,8 +169,9 @@ class SetUp:
         self.keep_paid = keep_paid is True
         account = account.lower() if isinstance(account, str) else ''
         if not self.ACCOUNT.fullmatch(account):
-            raise Refused(f'{account or "that"} is not a Cloudflare account id (32 letters and digits, from the '
-                          'account\'s page on Cloudflare). Nothing was done on any account')
+            raise Refused(f'{account or "that"} is not a Cloudflare account id (32 letters and digits: sign in at '
+                          'dash.cloudflare.com and it is just after dash.cloudflare.com/ in the address bar). '
+                          'Nothing was done on any account')
         self.account = account
         self.api = Cloudflare.of(config)
         self.helper = Keychain.helper(config)
@@ -195,9 +196,12 @@ class SetUp:
             self.helper.check('Nothing was done on the account')
             self.token = self.helper.fetch(self.SET_UP_SECRET).decode('utf-8')
         except (SquireError, UnicodeDecodeError) as e:
+            why = str(e).rstrip(' .')
+            done = '' if why.endswith('Nothing was done on the account') else '. Nothing was done on the account'
             raise Refused(f'it needs the owner\'s short-lived Cloudflare set-up key, given in Squire\'s own window '
-                          f'(never in the chat): {self.key_window()} Then run the set-up again ({e}). Nothing was '
-                          'done on the account')
+                          f'(never in the chat): {self.key_window()} The window says how to make the key: '
+                          f'{self.helper.HOW[self.SET_UP_SECRET]} Then run the set-up again ({why}'
+                          f'){done}')
         done, said = False, []
         try:
             said.append(self.steps())
