@@ -49,6 +49,10 @@ class SecretHelper:
     NAMES = 'secret-names.json'
     KNOWN = ('cloudflare-set-up', 'cloudflare-deploy')
     NAME = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')
+    # security reads a command a line at a time: a control character would
+    # end or bend the line, and a line is kept well inside what it reads whole.
+    UNSAYABLE = re.compile(r'[\x00-\x1f\x7f]')
+    LINE = 4000
     WINDOW_WITHIN = 900
     # How to make a key Squire knows by name, shown in its window.
     HOW = {
@@ -123,14 +127,34 @@ class SecretHelper:
         return 0
 
     def store(self, name, value):
+        """The secret into the Keychain without ever being a word of a
+        command or in an environment, where a process list could show it:
+        security reads the one command from its standard input (its
+        interactive mode, with no prompt), the secret written as hexadecimal.
+        security itself still makes the item, so it alone reads it back."""
         from squire import SquireError
 
-        done = subprocess.run([SECURITY, 'add-generic-password', '-U', '-s', self.SERVICE, '-a', name, '-w', value, self.keychain],
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
-        if done.returncode != 0:
+        words = ['add-generic-password', '-U', '-s', self.SERVICE, '-a', name, '-X', value.hex(), self.keychain]
+        if any(self.UNSAYABLE.search(word) for word in words):
+            raise SquireError(f'the secret\'s name {name!r} or the Keychain\'s path holds a control character, which '
+                              'security cannot be given. Nothing was stored')
+        line = (' '.join(self.said(word) for word in words) + '\n').encode('utf-8')
+        if len(line) > self.LINE:
+            raise SquireError(f'the secret {name} is too long for the Keychain store Squire uses. Nothing was stored')
+        done = subprocess.run([SECURITY, '-i', '-p', ''], input=line, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=10)
+        if done.returncode != 0 or done.stderr.strip():
             raise SquireError(f'the Keychain {self.keychain} did not store the secret {name} '
                               f'(security exited {done.returncode}). Nothing was stored')
         self.remember(name)
+
+    @staticmethod
+    def said(word):
+        """One word of the command security reads: as it is when it holds only
+        plain characters, else in double quotes, with \\ and " escaped."""
+        if re.fullmatch(r'[A-Za-z0-9_@%+=:,./-]+', word):
+            return word
+        return '"' + word.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
     def ask(self, name, purpose):
         """The key taken in a Squire window with a hidden field and stored;
