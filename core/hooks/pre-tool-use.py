@@ -2240,8 +2240,11 @@ class Floor:
                          'coproc'})
     PRECOMMANDS = frozenset({'-', 'builtin', 'noglob', 'nocorrect'})
     # Launchers whose manuals give the options that take a value, by those
-    # options' letters: after one, the next word is its value whatever it is
-    # (a path included). The shell's own exec -a name (command's -p, -v and
+    # options' letters, read as getopt reads them: in a word of joined option
+    # letters, the first that takes a value takes the rest of the word as its
+    # value (exec -aname, sandbox-exec -f/path); only when that letter is the
+    # word's last is the next word its value, whatever it is (a path
+    # included). The shell's own exec -a name (command's -p, -v and
     # -V take none); sandbox-exec -f profile-file, -n profile-name, -p
     # profile-string, -D key=value; su's -f, -l and -m take none; launchctl
     # submit's -l label, -o stdout-path and -e stderr-path (its -p names
@@ -2260,7 +2263,8 @@ class Floor:
         (sudo -u someone, env -u NAME) unless it names a program the Mac's
         /bin or /usr/bin holds (xargs -0 grep) or a path; after a launcher
         whose manual gives its valued options (OWN_VALUED), only those take
-        one, and it is the next word whatever it is. A launcher's
+        one, read as getopt reads them: the rest of the word when joined,
+        else the next word whatever it is. A launcher's
         subcommand that runs the command after it (SUBCOMMANDS) is passed."""
         found, launcher, valued, own, name, at = [], False, False, None, '', 0
         while at < len(words):
@@ -2269,7 +2273,9 @@ class Floor:
                 at += 1
                 continue
             if text.startswith('-') and len(text) > 1:
-                valued = '=' not in text and (own is None or text[-1] in own)
+                letters = '' if own is None or text.startswith('--') else text[1:]
+                first = next((i for i, letter in enumerate(letters) if letter in own), -1)
+                valued = '=' not in text if own is None else 0 <= first == len(letters) - 1
                 at += 1
                 continue
             if re.match(r'[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=', text):
