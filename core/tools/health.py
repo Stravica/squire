@@ -25,8 +25,10 @@ name whose tool is not there ("instructions: ..."); a sign-in that ends
 within seven days, with the request
 that asks the owner for it; a sign-in that has ended, with the way on
 (Squire's installer); a compaction window other than 500000 tokens in any
-source Claude Code reads, or a source it cannot read; and the nightly
-backup's last failure and the files it could not copy. Exits 1 when it
+source Claude Code reads, or a source it cannot read; the nightly
+backup's last failure and the files it could not copy; and the access to
+the Voice Memos folder gone, once Squire's Voice Memos helper has said so,
+with the way on (pick the folder again). Exits 1 when it
 names anything, 0 when it names nothing.
 
 --classes prints the same lines for Squire's updater, each as one JSON
@@ -603,6 +605,28 @@ class BackupLines:
         return lines
 
 
+class VoiceMemosLines:
+    """Squire's Voice Memos helper, from its last status (state/voice-memos/
+    status.json in the Squire home, read by core/lib/speech.py): one line when
+    the access the owner gave to the Voice Memos folder is gone, so the owner
+    picks the folder again. No line while the helper has no status, has no
+    folder picked, or reads the folder."""
+
+    PREFIX = 'voice memos:'
+
+    @staticmethod
+    def lines(home):
+        # A core file missing or changed is the floor's line to name; this
+        # line is then left out, never the whole check.
+        try:
+            from speech import VoiceMemos
+        except Exception:
+            return []
+        if VoiceMemos.status(home).get('state') != 'lost':
+            return []
+        return [f'{VoiceMemosLines.PREFIX} {VoiceMemos.said(home)}']
+
+
 class UpdateLines:
     """What Squire's updates leave for the owner: a release record and an
     installed core naming different versions (a fault), an install that did
@@ -687,7 +711,7 @@ class HealthCheck:
     FAULTS = (('floor:', 'floor'), ('agents:', 'agents'), ('sign-in:', 'sign-in'), ('runner:', 'runner'),
               ('release:', 'release'), ('no session:', 'runner'), ('instructions:', 'floor'))
     NOTICES = ('overlay:', 'settings:', 'moved:', 'backup:', 'compaction window:', 'cannot confirm the compaction window:', 'update:',
-               'ticket:', 'fixed:', 'still:', 'could not try:', 'config:', 'claude code:')
+               'ticket:', 'fixed:', 'still:', 'could not try:', 'config:', 'claude code:', 'voice memos:')
 
     @classmethod
     def classed(cls, line):
@@ -759,7 +783,8 @@ class HealthCheck:
         backup = BackupLines.lines(config.home)
         updates, mark = UpdateLines.lines(config.home)
         lines += overlays + settings + runner + fixes.lines() + HealthCheck.instruction_lines(config) \
-            + CompactionWindow(config.home).lines() + backup + updates + TestedLine.lines(config.home)
+            + CompactionWindow(config.home).lines() + backup + VoiceMemosLines.lines(config.home) + updates \
+            + TestedLine.lines(config.home)
         present = {}
         if any(line.startswith(HealthCheck.STOPPED) for line in runner):
             present['server-stopped'] = ('Squire\'s session server stopping before any session started', [])
