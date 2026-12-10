@@ -4,7 +4,8 @@
 // and its build and status in Squire (core/lib/speech.py VoiceMemos, and the
 // health check's line in core/tools/health.py): the helper built from its
 // source in a scratch Squire home and its build skipped while the source is
-// unchanged; the copy step against scratch folders; the status words; and the
+// unchanged; the copy step against scratch folders, a pass stopped part way and
+// a state folder that cannot keep its record among them; the status words; and the
 // one seam that starts the copy step, called by nothing yet. Bound to no
 // criterion. Scratch folders only: the folder window never opens (the helper's
 // pick is never run here), Apple's own Voice Memos folder is never read, and a
@@ -22,7 +23,7 @@
 
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -346,6 +347,126 @@ test('with no folder picked the copy step exits 3 and status.json says none; wit
     assert.equal(r.status, 64, `${JSON.stringify(args)}: exit 64; got ${w.describe(r)}`);
   }
   assert.ok(!fs.existsSync(notes), 'no Voice notes folder is made when nothing is read');
+});
+
+// Which recording each file in Voice notes carries, by its bytes.
+function copiesOf(picked, notes) {
+  const byBytes = new Map(fs.readdirSync(picked).map((n) => [sha256(fs.readFileSync(path.join(picked, n))), n]));
+  const counts = {};
+  for (const n of fs.readdirSync(notes)) {
+    const p = path.join(notes, n);
+    if (!fs.lstatSync(p).isFile()) continue;
+    const from = byBytes.get(sha256(fs.readFileSync(p)));
+    if (from) counts[from] = (counts[from] || 0) + 1;
+  }
+  return counts;
+}
+
+test('a pass stopped part way (a shutdown, a job timeout) leaves each recording it copied recorded: the next pass copies none of them again, and a copy recorded but not yet put in place is put in place once', { timeout: 1800000 }, async (t) => {
+  const b = needHelper(t);
+  if (!b) return;
+  const v = resolvedVariant(b);
+  const dir = caseDir('stopped');
+  const picked = path.join(dir, 'picked');
+  const notes = path.join(dir, 'Voice notes');
+  const state = path.join(dir, 'state');
+  const many = 1500;
+  for (let i = 0; i < many; i += 1) recording(path.join(picked, `r${String(i).padStart(4, '0')}.m4a`), `recording ${i} `.padEnd(4096, '.'), 120);
+  pickedAs(state, picked);
+  const before = snapshot(picked);
+
+  const pass = spawn(v.exe, ['copy', state, notes], { env: { PATH: '/usr/bin:/bin', HOME: v.home }, stdio: 'ignore' });
+  const ended = new Promise((resolve) => pass.on('exit', (code, signal) => resolve({ code, signal })));
+  const until = Date.now() + 20000;
+  let exited = false;
+  pass.on('exit', () => { exited = true; });
+  while (!exited && Date.now() < until && !(fs.existsSync(notes) && fs.readdirSync(notes).length >= 100)) await new Promise((r) => setTimeout(r, 2));
+  assert.ok(!exited, 'the pass is still running when it is stopped');
+  process.kill(pass.pid, 'SIGKILL');
+  const stopped = await ended;
+  assert.equal(stopped.signal, 'SIGKILL', `the pass this case started is the one stopped; got ${JSON.stringify(stopped)}`);
+  const partWay = fs.readdirSync(notes).filter((n) => !n.startsWith('.')).length;
+  t.diagnostic(`stopped with ${partWay} of ${many} in Voice notes`);
+  assert.ok(partWay > 0 && partWay < many, `the pass was stopped part way; ${partWay} copied`);
+
+  const next = run(v, ['copy', state, notes]);
+  assert.equal(next.status, 0, `the next pass exits 0; got ${w.describe(next)}`);
+  assert.deepEqual(snapshot(picked), before, 'nothing in the recordings folder may change, move or go');
+  const counts = copiesOf(picked, notes);
+  assert.equal(Object.keys(counts).length, many, 'every recording is in Voice notes');
+  assert.deepEqual(Object.entries(counts).filter(([, c]) => c !== 1), [], 'each recording is in Voice notes exactly once');
+  assert.equal(fs.readdirSync(notes).filter((n) => / \(\d+\)\.m4a$/.test(n)).length, 0, 'no recording is copied again under a next free name');
+  assert.deepEqual(fs.readdirSync(notes).filter((n) => n.startsWith('.squire-copy-')), [], 'no hidden copy is left in Voice notes');
+
+  // Stopped after a copy was recorded and before it was put in place: the
+  // whole copy waits in its hidden file, and the next pass puts it in place.
+  const left = recording(path.join(picked, 'Left.m4a'), 'a recording recorded but not yet in place', 120);
+  const st = fs.statSync(left);
+  const seenFile = path.join(state, 'seen.json');
+  const seen = JSON.parse(fs.readFileSync(seenFile, 'utf8'));
+  seen.files['Left.m4a'] = `${st.size}|${Math.floor(st.mtimeMs / 1000)}`;
+  fs.writeFileSync(seenFile, `${JSON.stringify(seen)}\n`);
+  fs.copyFileSync(left, path.join(notes, '.squire-copy-Left.m4a'));
+  const after = snapshot(picked);
+  const last = run(v, ['copy', state, notes]);
+  assert.equal(last.status, 0, w.describe(last));
+  assert.deepEqual(statusOf(state).copied, ['Left.m4a'], 'the recorded copy is put in place, and nothing else is copied');
+  assert.equal(fs.readFileSync(path.join(notes, 'Left.m4a'), 'utf8'), 'a recording recorded but not yet in place');
+  assert.deepEqual(fs.readdirSync(notes).filter((n) => n.startsWith('.squire-copy-')), [], 'no hidden copy is left in Voice notes');
+  assert.deepEqual(snapshot(picked), after, 'nothing in the recordings folder may change, move or go');
+  assert.equal(run(v, ['copy', state, notes]).status, 0);
+  assert.equal(copiesOf(picked, notes)['Left.m4a'], 1, 'and it is in Voice notes once');
+});
+
+test('when the state folder cannot keep the record of what was copied, a pass copies nothing, exits 4 and says so (status.json says lost where it can be written, and a line on standard error); once the record can be kept again each recording is copied once', { timeout: 1800000 }, (t) => {
+  const b = needHelper(t);
+  if (!b) return;
+  const v = resolvedVariant(b);
+  const dir = caseDir('unkept');
+  const picked = path.join(dir, 'picked');
+  const notes = path.join(dir, 'Voice notes');
+  const state = path.join(dir, 'state');
+  recording(path.join(picked, 'First.m4a'), 'the first recording', 120);
+  pickedAs(state, picked);
+  const first = run(v, ['copy', state, notes]);
+  assert.equal(first.status, 0, w.describe(first));
+  assert.deepEqual(statusOf(state).copied, ['First.m4a']);
+
+  recording(path.join(picked, 'Second.m4a'), 'the second recording', 120);
+  const before = snapshot(picked);
+  fs.chmodSync(state, 0o500);
+  try {
+    for (const what of ['the second pass', 'the third pass']) {
+      const r = run(v, ['copy', state, notes]);
+      assert.equal(r.status, 4, `${what}: exit 4; got ${w.describe(r)}`);
+      assert.match(r.stderr, /could not keep its record of what it copied.*nothing more was copied/, `${what}: it says so on standard error`);
+      assert.deepEqual(fs.readdirSync(notes), ['First.m4a'], `${what}: nothing is copied`);
+      assert.deepEqual(snapshot(picked), before, `${what}: nothing in the recordings folder may change, move or go`);
+    }
+  } finally {
+    fs.chmodSync(state, 0o700);
+  }
+
+  // The record alone cannot be kept (a folder stands where it goes): status.json says so.
+  const seenFile = path.join(state, 'seen.json');
+  const kept = fs.readFileSync(seenFile);
+  fs.rmSync(seenFile);
+  fs.mkdirSync(path.join(seenFile, 'inside'), { recursive: true });
+  const r = run(v, ['copy', state, notes]);
+  assert.equal(r.status, 4, w.describe(r));
+  const s = statusOf(state);
+  assert.equal(s.state, 'lost', `status.json says lost; got ${JSON.stringify(s)}`);
+  assert.equal(typeof s.reason, 'string');
+  assert.deepEqual(s.copied, []);
+  assert.deepEqual(fs.readdirSync(notes), ['First.m4a'], 'nothing is copied');
+  fs.rmSync(seenFile, { recursive: true, force: true });
+  fs.writeFileSync(seenFile, kept);
+
+  const again = run(v, ['copy', state, notes]);
+  assert.equal(again.status, 0, w.describe(again));
+  assert.deepEqual(statusOf(state).copied, ['Second.m4a'], 'once the record can be kept, the waiting recording is copied');
+  assert.deepEqual(fs.readdirSync(notes).sort(), ['First.m4a', 'Second.m4a'], 'each recording once');
+  assert.deepEqual(snapshot(picked), before);
 });
 
 test("Squire puts the helper's last status in plain words, one for each state (on; no folder picked yet; access lost, pick again) and none with no status or one it cannot read; the health check's line appears only when the access is gone, as one line, a notice", { timeout: 60000 }, () => {

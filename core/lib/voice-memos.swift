@@ -16,9 +16,12 @@
 //         changed no more than a day before the pick, copied into Voice notes
 //         under its own name (or the next free one), each once; a recording
 //         still being written waits for the next pass. A file already in Voice
-//         notes is never written over. Exit 0 when the folder was read, 3 when
-//         no folder has been picked, 4 when the access the Mac gave is gone (the
-//         owner picks the folder again).
+//         notes is never written over. Each copy is kept in seen.json as soon
+//         as it is whole, so a pass stopped part way never copies a recording
+//         twice; when the state folder cannot keep that record, nothing is
+//         copied. Exit 0 when the folder was read, 3 when no folder has been
+//         picked, 4 when the access the Mac gave is gone (the owner picks the
+//         folder again) or the record of what was copied cannot be kept.
 //
 //     Any other use: exit 64.
 //
@@ -63,19 +66,23 @@ func taken(_ url: URL) -> Bool {
     return lstat(url.path, &info) == 0
 }
 
-// Writes a JSON object whole, through a hidden file beside it.
-func keep(_ object: [String: Any], _ url: URL) {
+// Writes a JSON object whole, through a hidden file beside it; true once kept.
+@discardableResult
+func keep(_ object: [String: Any], _ url: URL) -> Bool {
     guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
-    else { return }
+    else { return false }
     let temp = url.deletingLastPathComponent().appendingPathComponent("." + url.lastPathComponent + ".tmp")
     do {
         try (data + Data("\n".utf8)).write(to: temp)
         if rename(temp.path, url.path) != 0 {
             try? FileManager.default.removeItem(at: temp)
             tell("could not keep \(url.lastPathComponent)")
+            return false
         }
+        return true
     } catch {
         tell("could not keep \(url.lastPathComponent): \(error.localizedDescription)")
+        return false
     }
 }
 
@@ -206,40 +213,76 @@ func copy(_ state: URL, _ notes: URL) -> Int32 {
         return 4
     }
     let since = lookBackFrom(state)
-    var seen = (readJSON(state.appendingPathComponent("seen.json"))["files"] as? [String: String]) ?? [:]
+    let record = state.appendingPathComponent("seen.json")
+    var seen = (readJSON(record)["files"] as? [String: String]) ?? [:]
     var copied: [String] = []
     var waiting = 0
     var problems: [String] = []
+    // What was copied is kept as each copy is made, never only at the end, so a
+    // pass stopped part way never copies a recording twice. Where the record
+    // cannot be kept, nothing is copied: a copy not recorded would be made again.
+    var kept = keep(["files": seen], record)
     let settled = Date().addingTimeInterval(-settleSeconds)
     for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+        if !kept { break }
         guard audio.contains(entry.pathExtension.lowercased()),
               let values = try? entry.resourceValues(forKeys: Set(keys)),
               values.isRegularFile == true, values.isSymbolicLink != true,
               let size = values.fileSize, let changed = values.contentModificationDate else { continue }
         let name = entry.lastPathComponent
         let key = "\(size)|\(Int(changed.timeIntervalSince1970))"
-        if seen[name] == key || changed.timeIntervalSince1970 < since { continue }
+        if seen[name] == key {
+            // Recorded by a pass stopped before its whole copy was put in place.
+            let left = notes.appendingPathComponent(".squire-copy-" + name)
+            var info = stat()
+            if lstat(left.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, Int(info.st_size) == size {
+                do {
+                    copied.append(try putInPlace(left, notes, name).lastPathComponent)
+                } catch {
+                    problems.append("\(name): \(error.localizedDescription)")
+                }
+            }
+            continue
+        }
+        if changed.timeIntervalSince1970 < since { continue }
         if changed > settled { waiting += 1; continue }
+        let before = seen[name]
         do {
-            let target = try place(entry, notes, name)
-            seen[name] = key
+            let target = try place(entry, notes, name) {
+                seen[name] = key
+                kept = keep(["files": seen], record)
+                return kept
+            }
             copied.append(target.lastPathComponent)
         } catch {
+            if !kept { break }
             problems.append("\(name): \(error.localizedDescription)")
+            if seen[name] != before {
+                seen[name] = before
+                kept = keep(["files": seen], record)
+            }
         }
     }
-    keep(["files": seen], state.appendingPathComponent("seen.json"))
+    for name in copied { print("copied \(name)") }
+    if !kept {
+        status(state, "lost", "Squire could not keep its record of the recordings it copied in its own folder, "
+               + "so it copied nothing more", ["folder": folder.path, "copied": copied])
+        tell("Squire could not keep its record of what it copied in \(state.path); nothing more was copied")
+        return 4
+    }
     status(state, "on", problems.isEmpty ? "the Voice Memos folder was read" :
            "the Voice Memos folder was read; some recordings could not be copied",
            ["folder": folder.path, "listed": entries.count, "copied": copied, "waiting": waiting, "problems": problems])
-    for name in copied { print("copied \(name)") }
     return 0
 }
 
-// One recording copied into Voice notes: first to a hidden file there, then
-// moved to its own name, or the next free one, only where nothing is yet, so
-// a file already in Voice notes is never written over. Returns where it went.
-func place(_ entry: URL, _ notes: URL, _ name: String) throws -> URL {
+struct Unrecorded: Error {}
+
+// One recording copied into Voice notes: first to a hidden file there; once
+// that copy is whole, record keeps it in seen.json (when it cannot, the hidden
+// file goes and nothing is copied), and then it is put in place. Returns where
+// it went.
+func place(_ entry: URL, _ notes: URL, _ name: String, _ record: () -> Bool) throws -> URL {
     try FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
     let temp = notes.appendingPathComponent(".squire-copy-" + name)
     try? FileManager.default.removeItem(at: temp)
@@ -249,6 +292,17 @@ func place(_ entry: URL, _ notes: URL, _ name: String) throws -> URL {
         try? FileManager.default.removeItem(at: temp)
         throw error
     }
+    guard record() else {
+        try? FileManager.default.removeItem(at: temp)
+        throw Unrecorded()
+    }
+    return try putInPlace(temp, notes, name)
+}
+
+// A whole copy moved from its hidden file to its own name, or the next free
+// one, only where nothing is yet, so a file already in Voice notes is never
+// written over. Returns where it went.
+func putInPlace(_ temp: URL, _ notes: URL, _ name: String) throws -> URL {
     for n in 1...mostNames {
         let target = nameFor(notes, name, n)
         if taken(target) { continue }
