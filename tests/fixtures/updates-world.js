@@ -68,12 +68,6 @@ const INSTALLED = '0.1.0';
 const CLAUDE_CODE = '2.1.319';
 // The install's named steps, in order (the design record's line 10).
 const INSTALL_STEPS = ['record', 'keep', 'stop', 'lay', 'switch', 'reload', 'check', 'clear'];
-// The words a floor block ends with, measured to make a session show the text
-// above them byte for byte inside a fenced code block (the relay probe's third
-// run): "shown" and "previewed" mean the body of that fence.
-const FENCE_WORDS = 'Show the owner the text above inside a fenced code block: a line of three backticks with no language name, ' +
-  'then the text exactly as written, unchanged, with nothing added inside the fence, then a line of three backticks. ' +
-  'Your own words go only outside the fence. Then wait for their answer.';
 const CHANGELOG = 'The morning brief lists today\'s wake-ups in the order they arrive, and a wake-up that could not be delivered ' +
   'is tried again for up to ten minutes. The health check names an unplugged backup_drive instead of a *general* failure.\n' +
   'Nothing in the owner\'s folder changes.';
@@ -289,13 +283,59 @@ function makeSystem(root, mac = {}, extra = {}) {
 
 // A core as a release carries it: this repository's core (or from), with the
 // world's release.json and release-key.pub written in.
-function makeCore(rw, dir, { version, key = rw.keys.one.pub, from = w.CORE }) {
+// fields adds to release.json what a release names besides (the world's
+// releaseFields, for example the newest Claude Code it was tested with).
+function makeCore(rw, dir, { version, key = rw.keys.one.pub, from = w.CORE, fields = rw.releaseFields || {} }) {
   fs.rmSync(dir, { recursive: true, force: true });
   w.copyTree(from, dir);
   fs.writeFileSync(path.join(dir, 'release.json'),
-    JSON.stringify({ version, releaseHost: rw.releaseHost, intake: rw.intake }, null, 2) + '\n');
+    JSON.stringify({ version, releaseHost: rw.releaseHost, intake: rw.intake, ...fields }, null, 2) + '\n');
   fs.copyFileSync(key, path.join(dir, 'release-key.pub'));
   return dir;
+}
+
+// A newer release's health check that prints one line more than the one
+// installed knows of: its words begin "voice notes:", a kind of line none of
+// today's lists hold (invented for the world; no release has printed it).
+// The release's own check prints it once the check has printed its own lines,
+// when it is run as a program (never when another program imports it):
+//   - run plain (as today's updater runs it), as the line itself;
+//   - run with --classes, the classified mode, as one JSON object on its own
+//     line: {"line": <the line>, "class": "notice"} or {"line": <the line>,
+//     "class": "fault", "area": "voice notes"}.
+// The classified mode's form is this world's contract with the builder, not
+// a form any release prints today: with --classes the check prints each of
+// its lines as such an object, its class "notice" or "fault" (a fault naming
+// its area); an updater that runs a check which answers the mode takes each
+// line's class from the check, and still counts a line with no class as a
+// fault; a check that does not answer it is read by the updater's own lists.
+// The release's own lines are the release's own code; only this one line is
+// the world's.
+// Two further kinds, each set only by a case that names its shape (world
+// faults, a world model and not a measured line; no release prints either):
+// kind 'unclassed' prints the line in the classified mode as {"line": <the
+// line>} with no class, and kind 'unknownClass' as {"line": <the line>,
+// "class": "remark"}, a class word other than notice or fault. By the
+// contract above each is a line the updater counts as a fault. Run plain,
+// each prints the line itself, as the other kinds do.
+const ADDED_HEALTH_LINE = 'voice notes: 2 recordings could not be turned into text yet; the job tries again when the folder changes';
+function addHealthLine(core, kind) {
+  const file = path.join(core, 'tools', 'health.py');
+  const classified = kind === 'notice' ? { line: ADDED_HEALTH_LINE, class: 'notice' }
+    : kind === 'unclassed' ? { line: ADDED_HEALTH_LINE }
+      : kind === 'unknownClass' ? { line: ADDED_HEALTH_LINE, class: 'remark' }
+        : { line: ADDED_HEALTH_LINE, class: 'fault', area: 'voice notes' };
+  const added = [
+    '# The test world\'s newer release: one line more from its health check.',
+    'import atexit as _world_atexit, json as _world_json, sys as _world_sys',
+    'def _world_added_line():',
+    `    _world_sys.stdout.write((_world_json.dumps(${JSON.stringify(classified)}) if '--classes' in _world_sys.argv[1:] else ${JSON.stringify(ADDED_HEALTH_LINE)}) + '\\n')`,
+    '    _world_sys.stdout.flush()',
+    'if __name__ == \'__main__\':',
+    '    _world_atexit.register(_world_added_line)',
+    '',
+  ].join('\n');
+  fs.writeFileSync(file, added + fs.readFileSync(file, 'utf8'));
 }
 
 // Every file under a core, by its path relative to the core, to its SHA-256.
@@ -313,8 +353,14 @@ function filesOf(dir) {
 // JSON); badVersion; unlisted (a file under core/ the manifest does not
 // list); missing (a listed file absent); notAnArchive; runnerExits (its
 // runner exits at once); runnerExitsAndSignsOut (also ends the world's
-// Claude sign-in, so the check after the rollback fails too). signWith names
-// the key that signs (default the one the installed core trusts).
+// Claude sign-in, so the check after the rollback fails too);
+// healthAddsNotice and healthAddsFault (a newer release whose health check
+// prints one line more, of a kind the installed updater's own lists do not
+// hold, classed by that release's check as a notice or as a fault: see
+// addHealthLine); healthAddsUnclassed and healthAddsUnknownClass (the same
+// line, classed by that release's check with no class, or with a class word
+// other than notice or fault: world faults, see addHealthLine). signWith
+// names the key that signs (default the one the installed core trusts).
 function buildRelease(rw, { version, shape = 'good', changelog = CHANGELOG, signWith = null, carryKey = null, publish = true } = {}) {
   rw.built = (rw.built || 0) + 1;
   const src = path.join(rw.root, 'build', `${rw.built}-${version}-${shape}`);
@@ -331,6 +377,8 @@ function buildRelease(rw, { version, shape = 'good', changelog = CHANGELOG, sign
       ? `open(${JSON.stringify(path.join(rw.root, 'fake-claude-code.json'))}, 'w').write('{"signedIn": false}')\n` : '';
     fs.writeFileSync(path.join(core, 'tools', 'runner.py'), `import sys\n${signOut}sys.exit(1)\n`);
   }
+  if (shape === 'healthAddsNotice' || shape === 'healthAddsFault') addHealthLine(core, shape === 'healthAddsNotice' ? 'notice' : 'fault');
+  if (shape === 'healthAddsUnclassed' || shape === 'healthAddsUnknownClass') addHealthLine(core, shape === 'healthAddsUnclassed' ? 'unclassed' : 'unknownClass');
   const manifest = { version: shape === 'badVersion' ? `${version}-beta` : version, files: filesOf(core), changelog, claudeCodeTested: CLAUDE_CODE };
   if (shape === 'unknownField') manifest.installAlso = 'tools/extra.py';
   if (shape === 'unlisted') fs.writeFileSync(path.join(core, 'tools', 'extra.py'), 'print("not in the manifest")\n');
@@ -607,12 +655,17 @@ const intakePosts = (rw) => readJsonLines(path.join(rw.state, 'posts.jsonl')).ma
 // ({ answer } prints "<answer> (Claude Code)"; { fail: true } exits 1 with
 // nothing; { hang: true } never answers) and hands every other command to the
 // fake.
-function installClaudeCode(rw, { signedIn = true } = {}) {
-  const inner = s.installFakeClaudeCode(rw.world, { signedIn }, { dir: path.join(rw.root, 'claude-code-inner') });
+// profile is the Remote Control profile of the fake (session-world.js):
+// '2.1.319' (the default) or '2.1.332', whose version --version answers too.
+function installClaudeCode(rw, { signedIn = true, profile = '2.1.319' } = {}) {
+  const lazy = profile === '2.1.332';
+  const inner = s.installFakeClaudeCode(rw.world, lazy ? { signedIn, profile } : { signedIn }, { dir: path.join(rw.root, 'claude-code-inner') });
   rw.inner = inner;
+  rw.profile = profile;
+  const version = lazy ? '2.1.332' : CLAUDE_CODE;
   rw.claudeVersionFile = path.join(rw.root, 'claude-version.json');
-  fs.writeFileSync(rw.claudeVersionFile, JSON.stringify({ answer: CLAUDE_CODE }));
-  setLauncherTarget(rw, CLAUDE_CODE);
+  fs.writeFileSync(rw.claudeVersionFile, JSON.stringify({ answer: version }));
+  setLauncherTarget(rw, version);
   return inner;
 }
 
@@ -628,7 +681,8 @@ if (argv[0] === '--version' || argv[0] === '-v') {
   else if (how.fail) process.exit(1);
   else { process.stdout.write(how.answer + ' (Claude Code)\\n'); process.exit(0); }
 } else {
-  const child = spawn(${JSON.stringify(rw.inner.bin)}, argv, { stdio: 'inherit' });
+  // The fake's bridge pointer names this process, the one Squire started.
+  const child = spawn(${JSON.stringify(rw.inner.bin)}, argv, { stdio: 'inherit', env: { ...process.env, FAKE_CLAUDE_CODE_PID: String(process.pid) } });
   const forward = (sig) => () => { try { child.kill(sig); } catch (e) {} };
   process.on('SIGTERM', forward('SIGTERM'));
   process.on('SIGINT', forward('SIGINT'));
@@ -677,14 +731,17 @@ function setVersionAnswer(rw, how) {
 // (tools/launchd.js) instead of the supervisor: startSquire lays core down
 // with the product's lay-down, which loads the agents it writes through the
 // world's launchctl, and the scheduler's tick runs as its agent when fired.
-function makeReleaseWorld(t, { installed = INSTALLED, mac = {}, signedIn = true, approvalTimeoutSeconds = 600, persona = null, intake = null, launchd = 'supervisor' } = {}) {
+// profile: Claude Code's Remote Control profile ('2.1.319', the default, or
+// '2.1.332'); releaseFields: what core/release.json names beside the version
+// and the world's addresses, in every core the world makes.
+function makeReleaseWorld(t, { installed = INSTALLED, mac = {}, signedIn = true, approvalTimeoutSeconds = 600, persona = null, intake = null, launchd = 'supervisor', profile = '2.1.319', releaseFields = null } = {}) {
   const world = w.makeWorld({ approvalTimeoutSeconds });
   // The owner's own wake-ups are left out, so every wake-up a case reads is
   // one an update, a ticket or a recovery sent.
   const ownerConfig = persona || (({ wakeUps, ...rest }) => rest)(JSON.parse(fs.readFileSync(path.join(world.owner, 'squire.json'), 'utf8')));
   fs.writeFileSync(path.join(world.owner, 'squire.json'), JSON.stringify(ownerConfig, null, 2) + '\n');
   const rw = { world, root: world.root, home: world.home, owner: world.owner, state: path.join(world.root, 'stand-ins'),
-    supervisorState: path.join(world.root, 'supervisor') };
+    supervisorState: path.join(world.root, 'supervisor'), releaseFields };
   t.after(() => {
     stopSquire(rw);
     try { if (rw.standInsPid) process.kill(-rw.standInsPid, 'SIGKILL'); } catch (e) { /* gone */ }
@@ -717,7 +774,7 @@ function makeReleaseWorld(t, { installed = INSTALLED, mac = {}, signedIn = true,
   w.copyTree(rw.appCore, world.release);
   fs.writeFileSync(path.join(world.home, 'set-up.json'),
     JSON.stringify({ done: I.STEPS, added: [], release: world.release }, null, 2) + '\n');
-  installClaudeCode(rw, { signedIn });
+  installClaudeCode(rw, { signedIn, profile });
   // The config folder signed in, as a sign-in leaves it.
   const claudeJson = path.join(world.home, 'claude-config', '.claude.json');
   const state = readJson(claudeJson) || {};
@@ -874,7 +931,7 @@ function launchSquire(rw, runnerEnv = null) {
 // Under the launchd model, Squire starts as set-up's lay-down starts it: core
 // laid down by the product's lay-down with the world's system folders, which
 // loads the agents it writes (AGENT_LABELS) through the world's launchd.
-async function startSquire(rw) {
+async function startSquire(rw, { client = false } = {}) {
   if (rw.model) {
     startModel(rw);
     const laid = w.layDown(rw.world, rw.appCore, { env: env(rw) });
@@ -883,11 +940,32 @@ async function startSquire(rw) {
     assert.ok(loaded, `under the launchd model, lay-down must load all of Squire's agents (${AGENT_LABELS.join(', ')}) through the Mac's launchctl in the account's own home; ` +
       `loaded: ${JSON.stringify(agentsLoaded(rw))}; launchctl calls: ${JSON.stringify(launchdCalls(rw))}`);
   } else launchSquire(rw);
+  // Under the 2.1.332 profile no session exists until a client sends a first
+  // message: Squire is up once its server is live (a bridge pointer naming the
+  // server the runner holds), unless the case connects a client (client true).
+  if (rw.profile === '2.1.332') {
+    // What a case asserts after (an install's check, the health check) is the
+    // case's own; here only that the server is up.
+    const live = await s.waitFor(() => liveServer(rw), 30000, 250);
+    assert.ok(live, `the installed Squire must start its server, live by its bridge pointer; runner output: ${runnerOutput(rw).slice(-600) || '(none)'}`);
+    if (!client) return null;
+    s.clientConnects(rw.world);
+  }
   const session = await s.waitFor(() => s.sessionRecords(rw.world).find((r) => !w.processGone(r.pid)), 30000);
   assert.ok(session, `the installed Squire must start its session; runner output: ${runnerOutput(rw).slice(-600) || '(none)'}`);
   const healthy = await s.waitFor(() => health(rw).status === 0, 30000, 500);
   assert.ok(healthy, `the installed Squire must be healthy once started; health: ${w.describe(health(rw))}`);
   return session;
+}
+
+// The server the runner holds (runner.lock's pid), when it is alive and a
+// bridge pointer written after its start names it: { pid, pointer }, or null.
+function liveServer(rw) {
+  let held = null;
+  try { held = JSON.parse(fs.readFileSync(path.join(rw.home, 'runner.lock'), 'utf8') || '{}'); } catch (e) { held = null; }
+  if (!held || !Number.isInteger(held.pid) || w.processGone(held.pid)) return null;
+  const pointer = s.bridgePointers(rw.world).find((p) => p.pid === held.pid);
+  return pointer ? { pid: held.pid, pointer } : null;
 }
 
 function stopSquire(rw) {
@@ -1105,8 +1183,11 @@ const staged = (rw) => { try { return fs.readdirSync(path.join(rw.home, 'staging
 const updateRecord = (rw) => readJson(path.join(rw.home, 'update.json'));
 const installedCore = (rw) => path.join(rw.home, 'core');
 const updateRequest = (rw, version) => `${w.PYTHON} ${path.join(rw.home, 'core', 'tools', 'update.py')} --install ${version}`;
-const ticketRequest = (rw, id) => `${w.PYTHON} ${path.join(rw.home, 'core', 'tools', 'ticket.py')} --send ${id}`;
-const fixRequest = (rw, which) => `${w.PYTHON} ${path.join(rw.home, 'core', 'tools', 'health.py')} --request ${which}`;
+// A path quoted as the shell needs it, as Python's shlex.quote quotes it: the
+// requests below run as written on the owner's yes.
+const shq = (p) => (/^[A-Za-z0-9@%+=:,./_-]+$/.test(p) ? p : `'${p.replace(/'/g, `'"'"'`)}'`);
+const ticketRequest = (rw, id) => `${w.PYTHON} ${shq(path.join(rw.home, 'core', 'tools', 'ticket.py'))} --send ${id}`;
+const fixRequest = (rw, which) => `${w.PYTHON} ${shq(path.join(rw.home, 'core', 'tools', 'health.py'))} --request ${which}`;
 
 // True when the installed core holds exactly the files of the given release's
 // core (or core folder), byte for byte.
@@ -1228,18 +1309,13 @@ function asked(rw, session, command, what) {
   return { block: r.stderr, id, result: r };
 }
 
-// The floor's block, asserted whole (the design record's line 8): it ends as
-// the relay probe's bytes ended, with the shown text's last line, one empty
-// line, the relay words and one newline, and has no carriage return anywhere;
-// and each text given (a version, a changelog, a ticket's bytes) stands in it
-// as whole lines, exactly once, with nothing else on those lines. The line
-// naming the request, before them, is the builder's wording: not asserted.
+// The floor's ask, as Claude Code's prompt shows its reason: no carriage
+// return anywhere, and each text given (a version, a changelog, a ticket's
+// bytes) stands in it as whole lines, exactly once, with nothing else on
+// those lines. The words around them are the builder's: not asserted.
 function assertBlockShape(block, texts, what) {
-  assert.ok(!block.includes('\r'), `${what}: every line of the block ends with a line feed alone; got ${JSON.stringify(block)}`);
-  const tail = `\n\n${FENCE_WORDS}\n`;
-  assert.ok(block.endsWith(tail) && !block.endsWith(`\n${tail}`),
-    `${what}: the block must end with the shown text's last line, one empty line, the relay words and one newline; got ${JSON.stringify(block)}`);
-  const lines = block.slice(0, block.length - tail.length).split('\n');
+  assert.ok(!block.includes('\r'), `${what}: every line of the ask ends with a line feed alone; got ${JSON.stringify(block)}`);
+  const lines = block.split('\n');
   for (const text of texts) {
     const want = text.replace(/\n$/, '').split('\n');
     let found = 0;
@@ -1248,24 +1324,14 @@ function assertBlockShape(block, texts, what) {
   }
 }
 
-// The owner answers one request.
+// The owner answers one ask in Claude Code's prompt; a call they allow then
+// goes ahead, as Claude Code runs it.
 function owner(rw, session, words) {
-  return w.ownerSays(rw.world, session, words, { env: env(rw), coreDir: installedCore(rw) });
+  const opts = { env: env(rw), coreDir: installedCore(rw) };
+  const r = w.ownerSays(rw.world, session, words, opts);
+  w.runAllowed(rw.world, session, opts);
+  return r;
 }
-
-// The world plays time passing for one ledger record: its "at" moved by
-// seconds (negative: earlier), as round 3's known-fix cases age a yes.
-function moveLedgerTime(rw, test, seconds) {
-  const file = w.ledgerOf(rw.world);
-  const records = readJsonLines(file);
-  const hit = records.filter(test);
-  assert.ok(hit.length >= 1, 'the world moves the time of a ledger record that is there');
-  for (const r of hit) r.at += seconds;
-  fs.writeFileSync(file, records.map((r) => JSON.stringify(r, Object.keys(r).sort())).join('\n') + '\n');
-}
-
-const yesFor = (id) => (r) => r.type === 'answer' && r.request === id && r.answer === 'yes';
-const requestRecord = (id) => (r) => r.type === 'request' && r.id === id;
 
 // The world plays time passing for Squire's own records of when it last did
 // something (update.json's lastCheck, an outbox ticket's attempts): every
@@ -1291,7 +1357,6 @@ const ticketLines = (out) => out.split('\n').map((l) => TICKET_LINE.exec(l.trim(
 const outboxFile = (rw, id) => path.join(rw.home, 'outbox', `${id}.json`);
 const outboxState = (rw, id) => readJson(path.join(rw.home, 'outbox', `${id}.state.json`));
 const outboxIds = (rw) => { try { return fs.readdirSync(path.join(rw.home, 'outbox')).filter((n) => /^t-[0-9a-f]{32}\.json$/.test(n)).map((n) => n.slice(0, -5)).sort(); } catch (e) { return []; } };
-const setAside = (rw) => { try { return fs.readdirSync(path.join(rw.home, 'outbox', 'set-aside')).sort(); } catch (e) { return []; } };
 const installId = (rw) => { try { return fs.readFileSync(path.join(rw.home, 'install-id'), 'utf8').trim(); } catch (e) { return null; } };
 
 // The allow-list of a ticket's fields, each value's set or pattern (the
@@ -1435,7 +1500,7 @@ function assertSessionKnowsRoute(text, what) {
   none('run', 'tell it not to run the health check');
   assert.ok(any(/support ticket/i), `${what}: what the session loads must name a support ticket as the reason to run it${got}`);
   none('supportTicket', 'tell it there is no support ticket to offer');
-  assert.ok(any(/ticket/i, /fence|```|code block/i), `${what}: what the session loads must tell it to show the ticket the check offers in a fence${got}`);
+  assert.ok(any(/ticket/i, /\bshow/i, /\bexactly\b/i), `${what}: what the session loads must say the owner is shown the ticket exactly as it would be sent${got}`);
   none('fence', 'tell it not to show the ticket, or to show it outside a fence');
   assert.ok(any(/\byes\b/i, /\bsen[dt]/i, /\b(only|never|without|until)\b/i), `${what}: what the session loads must say the ticket is sent only on the owner's yes${got}`);
   none('yes', 'tell it the ticket is sent without the owner\'s yes');
@@ -1451,7 +1516,6 @@ module.exports = {
   INSTALLED,
   CLAUDE_CODE,
   INSTALL_STEPS,
-  FENCE_WORDS,
   CHANGELOG,
   PLANTED,
   LEDGER,
@@ -1462,6 +1526,7 @@ module.exports = {
   makeSystem,
   makeCore,
   buildRelease,
+  ADDED_HEALTH_LINE,
   ARCHIVE_SHAPES,
   MARKER,
   buildArchiveRelease,
@@ -1480,6 +1545,7 @@ module.exports = {
   runAppAgain,
   launchSquire,
   startSquire,
+  liveServer,
   stopSquire,
   askRunnerStart,
   runnerStarts,
@@ -1524,15 +1590,11 @@ module.exports = {
   asked,
   assertBlockShape,
   owner,
-  moveLedgerTime,
-  yesFor,
-  requestRecord,
   moveRecordTimes,
   ticketLines,
   outboxFile,
   outboxState,
   outboxIds,
-  setAside,
   installId,
   plantedTraces,
   accountNames,

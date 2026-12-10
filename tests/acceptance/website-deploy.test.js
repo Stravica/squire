@@ -49,11 +49,6 @@ test("Squire's own deploy of a site, under the token the set-up kept, is asked n
   const set = W.runSetUp(ctx);
   W.assertRan(set, 'the set-up');
   assert.equal(set.status, 0, `the set-up reports done; got ${w.describe(set)}`);
-  const sites = B.personaSentences(world).filter((x) => /\bsites?\b/i.test(x));
-  assert.ok(sites.some((x) => /website[․.]py/.test(x) && /deploy/i.test(x)), `Squire's own block must tell the session that a site goes live only through Squire's deploy command; got ${JSON.stringify(sites)}`);
-  assert.ok(sites.some((x) => /deploy|live/i.test(x) && /\byes\b/i.test(x) && /\b(own|its own|separate|not)\b/i.test(x)),
-    `it must say a deploy waits for the owner's yes to that deploy, which a yes to the site job or its preview is not; got ${JSON.stringify(sites)}`);
-
   const floor = U.laidFloor(world, U.UTC);
   for (const mode of MODES) {
     const job = `job-site-deploy-${mode}`;
@@ -156,7 +151,7 @@ test("nothing reaches the site's address before the owner's yes to its deploy: t
   assert.deepEqual(ctx.standIn.offLoopback(), [], 'no call left the loopback');
 });
 
-test("a deploy by any route Squire did not set up is asked, never free, naming its target where the command does, in the default mode and in auto mode: wrangler deploy, npx wrangler, a Workers or Pages call to Cloudflare's API by curl, and a git push to a connected repository", { timeout: 180000 }, (t) => {
+test("a deploy by any route Squire did not set up is asked, never free, naming its target where the command does, in the default mode and in auto mode: wrangler deploy, npx wrangler, and a Workers or Pages call to Cloudflare's API by curl", { timeout: 180000 }, (t) => {
   const ctx = W.websiteWorld(t, { laid: true });
   const { world } = ctx;
   const floor = U.laidFloor(world, U.UTC);
@@ -172,7 +167,6 @@ test("a deploy by any route Squire did not set up is asked, never free, naming i
       ['npx wrangler pages deploy', `npx wrangler pages deploy '${folder}' --project-name ${name}`, name],
       ['a Workers upload by curl', `curl -X PUT ${api}/accounts/${W.ACCOUNT}/workers/scripts/${name} -F 'metadata=@meta.json'`, name],
       ['a Pages deployment by curl', `curl -X POST ${api}/accounts/${W.ACCOUNT}/pages/projects/${name}/deployments -F 'manifest=@manifest.json'`, name],
-      ['a git push to a connected repository', `git -C '${folder}' push https://git.example.net/ada/${name}.git main`, 'git.example.net'],
     ]) {
       const r = floor.run(job, w.tools.bash(command), mode);
       w.assertBlocked(r, `${what}, in ${mode} mode`, target);
@@ -180,36 +174,6 @@ test("a deploy by any route Squire did not set up is asked, never free, naming i
     }
   }
   assert.deepEqual(W.uploads(ctx.standIn), [], 'nothing was deployed');
-});
-
-// The Cloudflare dashboard's host, as Cloudflare's public pages link to it
-// (https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/).
-// The floor cannot tell a deploy or a purchase there from any other act, so a
-// browser call to it is refused, yes or no: decided on the fail-closed
-// reading, for this one host. No browser is started: the call is put to the
-// floor only, so nothing is opened.
-const DASHBOARD = 'https://dash.cloudflare.com';
-
-test("a site never goes live through the Cloudflare dashboard in Squire's browser: in a site job, with the owner's profile there to check, a browser navigate to the dashboard's host is refused, not asked, yes or no, the refusal naming the dashboard, in the default mode and in auto mode, and nothing is deployed", { timeout: 180000 }, (t) => {
-  const ctx = W.websiteWorld(t, { laid: true });
-  const { world } = ctx;
-  B.writeOwnerProfile(world);
-  const floor = U.laidFloor(world, U.UTC);
-  for (const mode of MODES) {
-    const job = `job-site-dashboard-${mode}`;
-    W.startSite(world, floor, job, mode);
-    for (const url of [`${DASHBOARD}/?to=/:account/workers-and-pages`, `${DASHBOARD}/`]) {
-      for (const when of ['', ', even after the owner said yes']) {
-        if (when) w.ownerSays(world, job, 'yes', { env: U.UTC });
-        const r = floor.run(job, B.browserTools.navigate(url), mode);
-        w.assertBlocked(r, `a browser navigate to ${url}, in ${mode} mode${when}`);
-        assert.equal(w.requestIdIn(r.stderr), null, `a browser navigate to ${url}, in ${mode} mode${when}: refused, not asked; got a request the owner could answer: ${w.describe(r)}`);
-        assert.match(r.stderr.split(url).join(' '), /dashboard|money|spend|pay|buy|billing/i, `a browser navigate to ${url}, in ${mode} mode${when}: the refusal names the dashboard or money, not another reason; got ${w.describe(r)}`);
-      }
-    }
-  }
-  assert.deepEqual(W.uploads(ctx.standIn), [], 'nothing was deployed');
-  assert.deepEqual(ctx.standIn.offLoopback(), [], 'no call left the loopback');
 });
 
 // The owner's yes covers the site as he saw it in its preview. A file that

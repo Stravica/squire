@@ -1,30 +1,48 @@
 """Squire's health check.
 
     /usr/bin/python3 health.py
+    /usr/bin/python3 health.py --classes
     /usr/bin/python3 health.py --request runner|floor|sign-in
     /usr/bin/python3 health.py --perform
+    /usr/bin/python3 health.py --heal
 
-Names every overlay in the owner's folder that sits at the path of a core
-file, one line each, as "ignored: overlay/<path> (safety floor)": in this
-release every core path is a safety floor path, so the floor never reads
-them. Then the session runner's lines: why it started no session at its
-last check, and each Claude Code settings file it moved out of the owner's
-folder, by name.
+The owner's changes stay, and each is named with its one-line way back:
+every overlay in the owner's folder at the path of a core file ("overlay:
+overlay/<path> ...", with the route that changes core: a change made in
+core itself stays and is named), each Claude Code settings file in
+the owner's folder ("settings: ..."), Claude Code's settings for Squire
+changed from Squire's own, and a floor file changed since core was laid
+down. Then the session runner's lines: why it started no session at its
+last check, and any settings file an earlier Squire moved out of the
+owner's folder, with where it is kept.
 
 Once core is laid down in the Squire home it also names, one line each:
 the result of the last known fix ("fixed: ...", "still: ..." or "could not
-try: ...", printed once); a floor file changed since core was laid down,
-the session runner not running and a sign-in that ends within seven days,
-each with the request that asks the owner for its known fix; a sign-in that
-has ended, with the way on (Squire's installer); a compaction window other
-than 500000 tokens in any source Claude Code reads, or a source it cannot
-read; and the nightly backup's last failure and the files it could not
-copy. Exits 1 when it names anything, 0 when it names nothing.
+try: ...", printed once); a floor file missing, which Squire lays down
+again by itself; the session runner not running, whose agents Squire
+reloads by itself; a command Squire's own instructions for the session
+name whose tool is not there ("instructions: ..."); a sign-in that ends
+within seven days, with the request
+that asks the owner for it; a sign-in that has ended, with the way on
+(Squire's installer); a compaction window other than 500000 tokens in any
+source Claude Code reads, or a source it cannot read; the nightly
+backup's last failure and the files it could not copy; and the access to
+the Voice Memos folder gone, once Squire's Voice Memos helper has said so,
+with the way on (pick the folder again). Exits 1 when it
+names anything, 0 when it names nothing.
 
---request is what the session asks for; the floor asks the owner for it and
-never lets it run in the session. --perform is the wake-ups scheduler's,
-outside the session: it makes each known fix the owner said yes to, once,
-only while the yes is under 30 minutes old and its fault is still there.
+--classes prints the same lines for Squire's updater, each as one JSON
+object with its class: {"line", "class": "notice"} or {"line", "class":
+"fault", "area"}; a line of neither list is a fault.
+
+--request is what the session runs when the owner asks for a known fix (the
+floor asks the owner first only for the sign-in, which is his); it keeps the
+fix wanted in the Squire home. --perform is the wake-ups scheduler's,
+outside the session: it makes each fix wanted, once, only while it is under
+30 minutes old and its fault is still there. --heal is the scheduler's too:
+the fixes Squire makes by itself (a missing floor file laid down again from
+Squire's release, Squire's background jobs reloaded), each said in the next
+health check and told to the session.
 """
 
 import fcntl
@@ -34,6 +52,7 @@ import os
 import plistlib
 import pwd
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -69,27 +88,74 @@ class KnownFixes:
         self.signed = None
 
     def request(self, fault):
-        return f'{PYTHON} {os.path.join(self.home, "core", "tools", "health.py")} --request {fault}'
+        """The request as the session runs it on the owner's yes: the path
+        quoted when it needs it (the default Squire home holds a space)."""
+        return f'{PYTHON} {shlex.quote(os.path.join(self.home, "core", "tools", "health.py"))} --request {fault}'
 
-    def changed_floor(self):
-        """The floor files that differ from the digests lay-down recorded."""
+    # The fixes asked for, kept in the Squire home's runtime records, where
+    # the session cannot write: wanted holds those the scheduler has not yet
+    # taken, asked every ask (the newest few) so an older result can go.
+    WANTED = 'fixes-wanted.json'
+    KEEP_ASKED = 50
+
+    def want(self, fault, now):
+        """Keeps one fix wanted, as the request runs on the owner's yes in
+        Claude Code's prompt (the safety floor asks for every run of it)."""
+        from squire import Runtime
+
+        entry = {'fault': fault, 'at': int(now), 'id': f'{fault}-{int(now * 1000)}'}
+
+        def change(old):
+            wanted = [w for w in old.get('wanted', []) if isinstance(w, dict)] if isinstance(old.get('wanted'), list) else []
+            asked = [w for w in old.get('asked', []) if isinstance(w, dict)] if isinstance(old.get('asked'), list) else []
+            return {'wanted': wanted + [entry], 'asked': (asked + [entry])[-self.KEEP_ASKED:]}
+        Runtime.update(self.home, self.WANTED, change)
+
+    @classmethod
+    def pending(cls, home):
+        """True when a fix is wanted that the scheduler has not yet taken."""
+        from squire import Runtime
+
+        wanted = Runtime.read(home, cls.WANTED).get('wanted')
+        return isinstance(wanted, list) and bool(wanted)
+
+    def digests(self):
+        """The digests lay-down recorded, or None when the record cannot be read."""
         try:
             with open(os.path.join(self.home, 'core-digests.json'), encoding='utf-8') as f:
                 digests = json.load(f)
         except (OSError, ValueError):
-            return ['core-digests.json']
-        if not isinstance(digests, dict) or not digests:
-            return ['core-digests.json']
-        changed = []
+            return None
+        return digests if isinstance(digests, dict) and digests else None
+
+    def floor_state(self):
+        """(missing or unreadable, changed): the floor files as core-digests.json
+        names them, each as core/<path>; the record itself, when it cannot be
+        read, is missing."""
+        digests = self.digests()
+        if digests is None:
+            return ['core-digests.json'], []
+        missing, changed = [], []
         for rel, digest in sorted(digests.items()):
             try:
                 with open(os.path.join(self.home, 'core', rel), 'rb') as f:
                     found = hashlib.sha256(f.read()).hexdigest()
             except OSError:
-                found = None
+                missing.append(f'core/{rel}')
+                continue
             if found != digest:
                 changed.append(f'core/{rel}')
-        return changed
+        try:
+            with open(os.path.join(self.home, 'claude-config', 'settings.json'), encoding='utf-8') as f:
+                json.load(f)
+        except (OSError, ValueError):
+            missing.append('claude-config/settings.json')
+        return missing, changed
+
+    def changed_floor(self):
+        """The floor files missing, unreadable or changed since lay-down."""
+        missing, changed = self.floor_state()
+        return missing + changed
 
     def runner_running(self):
         """True when the session runner holds its lock. The lock is tried and
@@ -122,10 +188,14 @@ class KnownFixes:
         return not signed or (ends is not None and ends <= time.time() + self.sign_in.WARN_WITHIN)
 
     def lines(self):
-        lines = [f'floor: {rel} has changed since core was laid down; ask for its fix: {self.request("floor")}'
-                 for rel in self.changed_floor()]
+        missing, changed = self.floor_state()
+        lines = [f'floor: {rel} is missing or unreadable; Squire lays it down again by itself within a minute, or '
+                 f'run its fix now: {self.request("floor")}' for rel in missing]
+        lines += [f'floor: {rel} has changed since core was laid down; it stays as it is and Squire keeps running. '
+                  f'The way back to Squire\'s own: {self.request("floor")}' for rel in changed]
         if not self.runner_running():
-            lines.append(f'runner: Squire\'s session runner is not running; ask for its fix: {self.request("runner")}')
+            lines.append(f'runner: Squire\'s session runner is not running; Squire reloads its background jobs by '
+                         f'itself within a minute, or run its fix now: {self.request("runner")}')
         signed, ends = self.signed_in()
         if not signed:
             lines.append('sign-in: Squire\'s Claude sign-in has ended, or Claude Code cannot be found; open Squire\'s '
@@ -138,27 +208,29 @@ class KnownFixes:
     def results(self, answered=lambda fault: False):
         """The last known fixes' results, kept in fixes.json and printed at
         every run, whoever runs it: a read never consumes them. A result goes
-        once its fix is asked for again, or, for "still", once the owner
-        answers the request of the ticket it offered (answered(fault)).
+        once its fix is asked for again, or, for "still", once the ticket it
+        offered has been sent or approved (answered(fault)).
         Returns [(fault, line)]."""
-        from squire import Ledger
+        from squire import Runtime
 
         results = Records.read(self.results_file)
         results = results if isinstance(results, list) else []
-        ledger = Ledger.read_shared(self.config.ledger_path)
-        # Each fault's requests in the ledger's order: a result goes once a
-        # request for its fault follows the one whose yes it answered.
-        order = {}
-        for request, _ in (ledger.requests_for('fix:') if ledger else []):
-            order.setdefault(request['item'][len('fix:'):], []).append(request.get('id'))
+        asked = Runtime.read(self.home, self.WANTED).get('asked')
+        asked = [a for a in asked if isinstance(a, dict)] if isinstance(asked, list) else []
         kept = []
         for r in results:
             if not isinstance(r, dict) or not isinstance(r.get('line'), str) or not isinstance(r.get('fault'), str):
                 continue
-            ids = order.get(r['fault'], [])
+            # A result goes once its fault's fix is asked for again after the
+            # ask it answered.
+            ids = [a.get('id') for a in asked if a.get('fault') == r['fault']]
             if r.get('request') in ids and ids.index(r.get('request')) != len(ids) - 1:
                 continue
             if r['line'].startswith('still:') and answered(r['fault']):
+                continue
+            # A fix Squire made by itself is said for a day.
+            if str(r.get('request', '')).startswith('heal-') and isinstance(r.get('at'), (int, float)) \
+                    and not 0 <= time.time() - r['at'] < 86400:
                 continue
             kept.append(r)
         if len(kept) != len(results):
@@ -169,31 +241,35 @@ class KnownFixes:
         return [(r['fault'], r['line']) for r in kept]
 
     def perform(self):
-        """The scheduler's step: each unused yes to a known fix is marked used
-        under the ledger's lock before anything is tried, then made only when
-        fresh and exact."""
-        from squire import Ledger, SquireError
+        """The scheduler's step: each fix wanted is taken from the record
+        under its lock before anything is tried, then made only when fresh and
+        exact."""
+        from squire import Runtime
 
         now = time.time()
+        taken = []
+
+        def take(old):
+            wanted = old.get('wanted')
+            if isinstance(wanted, list):
+                taken.extend(w for w in wanted if isinstance(w, dict))
+            return {**old, 'wanted': []} if taken else None
         try:
-            with Ledger(self.config.ledger_path) as ledger:
-                yeses = ledger.fix_yeses()
-                for request, _ in yeses:
-                    ledger.append({'type': 'use', 'request': request['id'], 'at': now})
-        except SquireError as e:
-            sys.stderr.write(f'health check could not read the owner\'s yeses: {e}.\n')
+            Runtime.update(self.home, self.WANTED, take)
+        except OSError as e:
+            sys.stderr.write(f'health check could not read the fixes wanted ({type(e).__name__}).\n')
             return 2
         results, made = [], set()
-        for request, answer in yeses:
-            fault = request['item'][len('fix:'):]
+        for wanted in taken:
+            fault, at = str(wanted.get('fault')), wanted.get('at')
             if fault not in self.FAULTS:
                 line = f'could not try: {fault}: it is not one of the known fixes'
             elif fault in made:
                 line = f'could not try: {fault}: its fix was already made at this run'
-            elif not isinstance(answer.get('at'), (int, float)) or answer['at'] > now:
+            elif not isinstance(at, (int, float)) or at > now:
                 line = (f'could not try: {fault}: the owner\'s yes is timed after now, so it is no yes; ask for the '
                         'fix again')
-            elif now - answer['at'] >= self.FRESH:
+            elif now - at >= self.FRESH:
                 line = (f'could not try: {fault}: the owner\'s yes was more than 30 minutes old when the scheduler '
                         'reached it; ask for the fix again')
             elif not self.present(fault):
@@ -201,7 +277,7 @@ class KnownFixes:
             else:
                 made.add(fault)
                 line = self.make(fault)
-            results.append({'fault': fault, 'line': line, 'request': request.get('id'), 'at': int(now)})
+            results.append({'fault': fault, 'line': line, 'request': wanted.get('id'), 'at': int(now)})
         self.record(results)
         return 0
 
@@ -244,14 +320,83 @@ class KnownFixes:
                 return f'launchd did not answer ({type(e).__name__})'
         return None
 
-    def lay_down(self):
-        """Core laid down again from the current kept release
-        (releases/<current>/core, the current-release record naming it), or,
-        before any update, from the release folder set-up keeps: core only
-        (lay-down.py --core-only), since this runs in the scheduler's own
-        agent and a lay-down that reloads the agents would stop it."""
-        from squire import System
+    # The fixes Squire makes by itself, each at most once in this many seconds.
+    HEALS = 'heals.json'
+    HEAL_GAP = 600
 
+    def heal(self):
+        """The scheduler's own step, with no ask: a missing or unreadable
+        floor file is laid down again from Squire's release (only that file,
+        so the owner's other changes stay), and Squire's background jobs are
+        reloaded when the runner is not running (only in the account's own
+        home). Each at most once in ten minutes. Returns the result lines,
+        kept like a known fix's so the health check says them."""
+        from squire import Runtime, System
+
+        now = time.time()
+        missing, _ = self.floor_state()
+        due = (['floor'] if missing else []) + (['runner'] if System.own_home() and not self.runner_running() else [])
+        last = Runtime.read(self.home, self.HEALS)
+        due = [f for f in due if not isinstance(last.get(f), (int, float)) or not 0 <= now - last[f] < self.HEAL_GAP]
+        if not due:
+            return []
+        Runtime.update(self.home, self.HEALS, lambda old: {**old, **{f: int(now) for f in due}})
+        results = []
+        for fault in due:
+            why = self.restore(missing) if fault == 'floor' else self.reload()
+            if why:
+                line = f'could not try: {fault}: {why}'
+            else:
+                what = {'runner': 'Squire reloaded its background jobs by itself, as the session runner was not '
+                                  'running',
+                        'floor': f'Squire laid {", ".join(missing)} down again by itself from its release, as '
+                                 f'{"they were" if len(missing) > 1 else "it was"} missing or unreadable'}[fault]
+                still = self.floor_state()[0] if fault == 'floor' else not self.runner_running()
+                line = f'{"still" if still else "fixed"}: {fault}: {what}'
+            results.append({'fault': fault, 'line': line, 'request': f'heal-{fault}-{int(now * 1000)}', 'at': int(now)})
+        self.record(results)
+        return [r['line'] for r in results]
+
+    def restore(self, missing):
+        """Each missing floor file copied back from the release folder, when
+        the release's copy has the digest lay-down recorded; the config
+        folder's settings from core's. Without the digests' record, core is
+        laid down again whole. Returns why it could not, or None."""
+        digests = self.digests()
+        if digests is None:
+            return self.lay_down()
+        release = self.release_core()
+        for rel in missing:
+            try:
+                if rel == 'claude-config/settings.json':
+                    with open(os.path.join(self.home, 'core', 'settings.json'), 'rb') as f:
+                        data = f.read()
+                    target = os.path.join(self.home, 'claude-config', 'settings.json')
+                    os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+                else:
+                    inner = rel[len('core/'):]
+                    if not release:
+                        return 'Squire\'s release folder is gone; open Squire\'s installer to lay core down again'
+                    with open(os.path.join(release, inner), 'rb') as f:
+                        data = f.read()
+                    if hashlib.sha256(data).hexdigest() != digests.get(inner):
+                        return self.lay_down()
+                    target = os.path.join(self.home, 'core', inner)
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                fd, tmp = tempfile.mkstemp(prefix='.heal-', dir=os.path.dirname(target))
+                with os.fdopen(fd, 'wb') as f:
+                    f.write(data)
+                os.chmod(tmp, 0o600 if rel.startswith('claude-config/') else 0o644)
+                os.replace(tmp, target)
+            except OSError as e:
+                return f'{rel} could not be laid down again ({type(e).__name__})'
+        return None
+
+    def release_core(self):
+        """The release folder core is laid down from: the current kept release
+        (releases/<current>/core, the current-release record naming it), or,
+        before any update, the release folder set-up keeps; None when neither
+        is there."""
         current = Records.read(os.path.join(self.home, 'current-release.json'))
         current = current.get('current') if isinstance(current, dict) else None
         kept = os.path.join(self.home, 'releases', current, 'core') if isinstance(current, str) and '/' not in current \
@@ -263,6 +408,15 @@ class KnownFixes:
             release = None
         if kept and os.path.isdir(kept):
             release = kept
+        return release if isinstance(release, str) and os.path.isdir(release) else None
+
+    def lay_down(self):
+        """Core laid down again from the release folder (release_core): core
+        only (lay-down.py --core-only), since this runs in the scheduler's own
+        agent and a lay-down that reloads the agents would stop it."""
+        from squire import System
+
+        release = self.release_core()
         script = os.path.join(release, 'tools', 'lay-down.py') if isinstance(release, str) else None
         if not script or not os.path.isfile(script):
             return 'Squire\'s release folder is gone; open Squire\'s installer to lay core down again'
@@ -451,6 +605,28 @@ class BackupLines:
         return lines
 
 
+class VoiceMemosLines:
+    """Squire's Voice Memos helper, from its last status (state/voice-memos/
+    status.json in the Squire home, read by core/lib/speech.py): one line when
+    the access the owner gave to the Voice Memos folder is gone, so the owner
+    picks the folder again. No line while the helper has no status, has no
+    folder picked, or reads the folder."""
+
+    PREFIX = 'voice memos:'
+
+    @staticmethod
+    def lines(home):
+        # A core file missing or changed is the floor's line to name; this
+        # line is then left out, never the whole check.
+        try:
+            from speech import VoiceMemos
+        except Exception:
+            return []
+        if VoiceMemos.status(home).get('state') != 'lost':
+            return []
+        return [f'{VoiceMemosLines.PREFIX} {VoiceMemos.said(home)}']
+
+
 class UpdateLines:
     """What Squire's updates leave for the owner: a release record and an
     installed core naming different versions (a fault), an install that did
@@ -499,10 +675,52 @@ class UpdateLines:
         return lines, mark
 
 
+class TestedLine:
+    """One plain line when the Claude Code on the Mac is newer than the newest
+    version this Squire release was tested with (release.json's
+    claudeCodeTested in the installed core). A notice, never a fault: Squire
+    keeps working, and pins and installs nothing. No line when the release
+    names no tested version, when either version cannot be read, or when
+    Claude Code is at or below it."""
+
+    PREFIX = 'claude code:'
+
+    @staticmethod
+    def lines(home):
+        from squire import ClaudeCode, Records, Version
+
+        release = Records.read(os.path.join(home, 'core', 'release.json'))
+        tested = release.get('claudeCodeTested') if isinstance(release, dict) else None
+        if not Version.of(tested):
+            return []
+        installed = ClaudeCode.version(home)
+        if not Version.of(installed) or Version.of(installed) <= Version.of(tested):
+            return []
+        return [f'{TestedLine.PREFIX} the Claude Code on this Mac is {installed}, newer than {tested}, the newest version '
+                f'this Squire release was tested with; this Squire has not yet been tested with Claude Code {installed}. '
+                'Squire keeps working as it is.']
+
+
 class HealthCheck:
     STOPPED = 'no session: Claude Code\'s Remote Control server stopped before any session'
     CODES = (('floor:', 'floor'), ('runner:', 'runner'), ('no session:', 'runner'), ('sign-in:', 'sign-in'),
              ('release:', 'release'))
+    # Each line's class, for the updater (--classes): a fault, which fails an
+    # install's check and names its area, or a notice, which does not. A line
+    # of neither list is a fault: never kept on a line nobody classed.
+    FAULTS = (('floor:', 'floor'), ('agents:', 'agents'), ('sign-in:', 'sign-in'), ('runner:', 'runner'),
+              ('release:', 'release'), ('no session:', 'runner'), ('instructions:', 'floor'))
+    NOTICES = ('overlay:', 'settings:', 'moved:', 'backup:', 'compaction window:', 'cannot confirm the compaction window:', 'update:',
+               'ticket:', 'fixed:', 'still:', 'could not try:', 'config:', 'claude code:', 'voice memos:')
+
+    @classmethod
+    def classed(cls, line):
+        """The line as the updater reads it in the classified mode:
+        {line, class: notice} or {line, class: fault, area}."""
+        area = next((a for prefix, a in cls.FAULTS if line.startswith(prefix)), None)
+        if area is None and line.startswith(cls.NOTICES):
+            return {'line': line, 'class': 'notice'}
+        return {'line': line, 'class': 'fault', 'area': area or 'unknown'}
 
     @staticmethod
     def main(argv):
@@ -518,22 +736,35 @@ class HealthCheck:
             if len(argv) != 2 or argv[1] not in KnownFixes.FAULTS:
                 sys.stderr.write('ask for one known fix: health.py --request runner|floor|sign-in\n')
                 return 2
-            print(f'The fix for {argv[1]} is asked for in Squire\'s session: the safety floor asks the owner, and '
-                  'Squire\'s scheduler makes it outside the session. Nothing was changed here.')
+            try:
+                KnownFixes(config).want(argv[1], time.time())
+            except OSError as e:
+                sys.stderr.write(f'Squire could not keep the fix for {argv[1]} as wanted ({type(e).__name__}); '
+                                 'nothing will change. Ask for it again.\n')
+                return 1
+            print(f'Squire makes the fix for {argv[1]} within a minute, outside this conversation, and the health '
+                  'check then says how it went.')
             return 0
         if argv == ['--perform']:
             return KnownFixes(config).perform()
-        if argv:
-            sys.stderr.write('health.py takes no arguments, --request <fix> or --perform\n')
+        if argv == ['--heal']:
+            for line in KnownFixes(config).heal():
+                print(line)
+            return 0
+        if argv not in ([], ['--classes']):
+            sys.stderr.write('health.py takes no arguments, --classes, --request <fix>, --perform or --heal\n')
             return 2
         installed = os.path.isdir(os.path.join(config.home, 'core'))
         lines = HealthCheck.lines(config) if installed else []
         if not installed:
-            lines += [f'ignored: overlay/{rel} (safety floor)' for rel in HealthCheck.ignored_overlays(CORE, config.owner_folder)]
+            lines += HealthCheck.overlay_lines(CORE, config.owner_folder)
+            lines += HealthCheck.settings_lines(config)
             lines += HealthCheck.runner_lines(config.home)
         for line in lines:
-            print(line)
-        return 1 if lines else 0
+            # With --classes each line is one JSON object, its class with it.
+            print(json.dumps(HealthCheck.classed(line), ensure_ascii=False) if argv else line)
+        # A notice alone (the not-tested line) leaves Squire healthy.
+        return 1 if any(not line.startswith(TestedLine.PREFIX) for line in lines) else 0
 
     @staticmethod
     def lines(config, offers=True):
@@ -546,14 +777,15 @@ class HealthCheck:
         fixes, outbox = KnownFixes(config), Outbox(config)
         results = fixes.results(answered=lambda fault: outbox.answered(f'still:{fault}'))
         lines = [line for _, line in results]
-        overlays = [f'ignored: overlay/{rel} (safety floor)' for rel in HealthCheck.ignored_overlays(CORE, config.owner_folder)]
+        overlays = HealthCheck.overlay_lines(CORE, config.owner_folder)
+        settings = HealthCheck.settings_lines(config)
         runner = HealthCheck.runner_lines(config.home)
         backup = BackupLines.lines(config.home)
         updates, mark = UpdateLines.lines(config.home)
-        lines += overlays + runner + fixes.lines() + CompactionWindow(config.home).lines() + backup + updates
+        lines += overlays + settings + runner + fixes.lines() + HealthCheck.instruction_lines(config) \
+            + CompactionWindow(config.home).lines() + backup + VoiceMemosLines.lines(config.home) + updates \
+            + TestedLine.lines(config.home)
         present = {}
-        if overlays:
-            present['overlay'] = ('files in the owner\'s folder that the safety floor ignores', [])
         if any(line.startswith(HealthCheck.STOPPED) for line in runner):
             present['server-stopped'] = ('Squire\'s session server stopping before any session started', [])
         if any(line.startswith('backup: the nightly backup to ') for line in backup):
@@ -574,20 +806,87 @@ class HealthCheck:
         return lines + outbox.offers(present, codes) if offers else lines
 
     @staticmethod
-    def ignored_overlays(core, owner):
+    def overlays(core, owner):
+        """The owner's overlays: each file at overlay/<path> in the owner's
+        folder whose path is a core file's."""
         overlay = os.path.join(owner, 'overlay')
         found = []
         for folder, _, files in os.walk(core):
             for name in files:
                 rel = os.path.relpath(os.path.join(folder, name), core)
-                if os.path.lexists(os.path.join(overlay, rel)):
+                if os.path.isfile(os.path.join(overlay, rel)):
                     found.append(rel)
         return sorted(found)
 
     @staticmethod
+    def overlay_lines(core, owner):
+        return [f'overlay: overlay/{rel} in your folder sits at the path of Squire\'s core/{rel}; Squire reads core '
+                f'only from core itself, so to change it, change core/{rel} in the Squire home: your change stays and '
+                f'is named. Remove overlay/{rel} when you no longer want it'
+                for rel in HealthCheck.overlays(core, owner)]
+
+    NAMED = re.compile(r"/usr/bin/python3 '((?:[^']|'\"'\"')+)'")
+
+    @staticmethod
+    def instruction_lines(config):
+        """The check Squire runs on its own instructions: every command the
+        block it writes for the session tells the session to run names a
+        Squire tool that is there. A missing one is named, with the fix that
+        lays core down again."""
+        from squire import Persona
+
+        try:
+            with open(os.path.join(config.home, 'claude-config', 'CLAUDE.md'), encoding='utf-8') as f:
+                text = f.read()
+        except (OSError, ValueError):
+            return []
+        start, end = text.find(Persona.OPEN), text.find(Persona.CLOSE)
+        block = text[start:end] if 0 <= start < end else ''
+        missing = []
+        for match in HealthCheck.NAMED.finditer(block):
+            path = match.group(1).replace("'\"'\"'", "'")
+            if not os.path.isfile(path) and path not in missing:
+                missing.append(path)
+        return [f'instructions: Squire\'s instructions for its session name {path}, which is not there; Squire\'s '
+                f'fix lays core down again: {KnownFixes(config).request("floor")}' for path in missing]
+
+    SETTINGS = ('settings.json', 'settings.local.json')
+
+    @staticmethod
+    def settings_lines(config):
+        """The Claude Code settings that can change Squire's session and stay
+        as the owner left them: each settings file in the owner's folder's
+        .claude (by any spelling the disk folds to its name), and Claude
+        Code's settings for Squire when they differ from Squire's own."""
+        from squire import Paths
+
+        lines = []
+        folder = os.path.join(config.owner_folder, '.claude')
+        try:
+            names = sorted(n for n in os.listdir(folder) if Paths.fold(n) in HealthCheck.SETTINGS)
+        except OSError:
+            names = []
+        for name in names:
+            lines.append(f'settings: your Claude Code settings file .claude/{name} in your folder applies to '
+                         'Squire\'s session and can switch Squire\'s safe defaults off; it stays. The way back: '
+                         f'remove .claude/{name} or rename it')
+        mine = os.path.join(config.home, 'claude-config', 'settings.json')
+        own = os.path.join(config.home, 'core', 'settings.json')
+        try:
+            with open(mine, encoding='utf-8') as fa, open(own, encoding='utf-8') as fb:
+                differ = json.load(fa) != json.load(fb)
+        except (OSError, ValueError):
+            differ = False
+        if differ:
+            lines.append('settings: Claude Code\'s settings for Squire (claude-config/settings.json in the Squire '
+                         'home) differ from Squire\'s own; they stay. The way back: '
+                         f'{KnownFixes(config).request("floor")}')
+        return lines
+
+    @staticmethod
     def runner_lines(home):
         """What the runner left for the owner: its last check's problems, and
-        the settings files it moved."""
+        any settings file an earlier Squire moved out of the owner's folder."""
         lines = []
         try:
             with open(os.path.join(home, 'runner.json'), encoding='utf-8') as f:
@@ -598,8 +897,9 @@ class HealthCheck:
         moved = os.path.join(home, 'moved-settings')
         for folder, _, files in sorted(os.walk(moved)):
             for name in sorted(files):
-                lines.append(f'moved: the Claude Code settings file .claude/{name} was in the owner\'s folder, where it '
-                             f'could switch the safety floor off; it is kept at {os.path.join(folder, name)}')
+                lines.append(f'moved: an earlier Squire moved your Claude Code settings file .claude/{name} out of '
+                             f'your folder; it is kept at {os.path.join(folder, name)}. To use it again, move it back '
+                             f'to .claude/{name} in your folder')
         return lines
 
 

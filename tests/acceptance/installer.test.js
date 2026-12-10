@@ -304,11 +304,16 @@ test('a step killed part way is not recorded done and runs again from its start 
 });
 
 test('a re-run resumes at the first step not recorded done, and runs again a step recorded done whose end state no longer holds', { timeout: 180000 }, async (t) => {
-  const iw = I.makeInstallerWorld(t);
+  // Apple's tools absent and still installing hold set-up at the step after
+  // the sign-in, so the first run ends with the sign-in as its last step
+  // recorded, whenever the kill lands.
+  const iw = I.makeInstallerWorld(t, { mac: { toolsPresent: false, toolsInstall: 'stillInstalling' } });
   await I.runApp(iw, { killWhen: doneWith('signIn') });
-  assert.deepEqual(I.doneSteps(iw).slice(0, 3), ['yes', 'claudeCode', 'signIn'], 'the first run must record the yes, Claude Code and the sign-in');
+  assert.deepEqual(I.doneSteps(iw), ['yes', 'claudeCode', 'signIn'], 'the first run must record the yes, Claude Code and the sign-in, and nothing after them');
   fs.rmSync(launcher(iw));
-  const again = await I.runApp(iw, { killWhen: doneWith('appleTools') });
+  // The second run is stopped on something only it can make true: the
+  // launcher, taken away above, back again.
+  const again = await I.runApp(iw, { killWhen: (x) => fs.existsSync(launcher(x)) });
   assert.ok(!asked(again, TITLES.plan) && !asked(again, TITLES.setUp), `the re-run must not ask the plan or the yes again; got ${I.describeRun(again)}`);
   assert.equal(claudeDownloads(again).length, 1, 'Claude Code, recorded done but its launcher gone, must be installed again');
   assert.ok(fs.existsSync(launcher(iw)), 'the launcher must be back');
@@ -847,7 +852,13 @@ test("on the owner's yes to signing in again, the scheduler's next run runs Clau
   w.assertBlocked(asked, 'signing in again, before the owner\'s yes');
   assert.ok(w.requestIdIn(asked.stderr), `the floor must ask the owner (a block with a request id); got ${w.describe(asked)}`);
   w.ownerSays(world, session, 'yes');
-  w.assertBlocked(w.attempt(world, session, call), 'signing in again from the session after the yes: it runs outside the session');
+  // On the owner's yes the request runs as Claude Code runs it: it only keeps
+  // the fix wanted; the sign-in itself runs outside the session.
+  const callsAtYes = world.fake.calls().length;
+  const ran = w.runAllowed(world, session, { env: { SQUIRE_SYSTEM_ROOT: world.system } });
+  assert.ok(ran.length === 1 && ran[0].status === 0, `on the owner's yes the request must run and keep the fix wanted; got ${JSON.stringify(ran)}`);
+  assert.deepEqual(world.fake.calls().slice(callsAtYes).filter((c) => c.argv[0] === 'auth' && c.argv[1] === 'login'), [],
+    'the request run in the session signs nothing in');
   const callsBefore = world.fake.calls().length;
   const core = fs.realpathSync(s.installedCore(world));
   const coreBefore = w.snapshot(core);

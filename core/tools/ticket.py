@@ -1,17 +1,16 @@
 """Squire's support tickets: built once from allow-listed diagnostics into
-the outbox in the Squire home, shown to the owner byte for byte in the
-safety floor's block, sent only on the owner's yes by the scheduler, and
-kept and retried exactly as approved when sending fails.
+the outbox in the Squire home, shown to the owner byte for byte in Claude
+Code's own prompt, sent only on the owner's yes, and kept and retried
+exactly as approved when sending fails.
 
     /usr/bin/python3 -B ticket.py --send <ticket id>
-        the session's request; the safety floor shows the owner the outbox
-        file's exact bytes and asks for their yes, and never lets it run in
-        the session
+        the session's request; the safety floor asks the owner, showing the
+        outbox file's exact bytes, and on their yes it runs: the ticket is
+        approved only while it is exactly what was shown
     /usr/bin/python3 -B ticket.py --perform
-        the scheduler's send, outside the session: a ticket the owner said no
-        to, or left unanswered past the ledger's timeout, is set aside; one
-        the owner said a fresh, exact yes to is posted to the configured
-        intake; one whose send failed is tried again with a growing wait
+        the scheduler's run, outside the session: an approved ticket is
+        sent, and one whose send failed is tried again with a growing wait,
+        exactly as approved
 
 The health check builds a ticket (whoever runs it) for a fault it offers
 one for, and offers it on a line of its own.
@@ -23,6 +22,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import ssl
 import stat
 import subprocess
@@ -35,7 +35,7 @@ PYTHON = '/usr/bin/python3'
 sys.path.insert(0, os.path.join(CORE, 'lib'))
 sys.path.insert(0, os.path.join(CORE, 'tools'))
 
-from squire import ClaudeCode, Config, Ledger, Records, SquireError, System, Version  # noqa: E402
+from squire import ClaudeCode, Config, Records, Runtime, SquireError, System, Version  # noqa: E402
 from update import Releases  # noqa: E402
 
 
@@ -170,7 +170,6 @@ class Outbox:
     RETRY_FIRST = 60
     RETRY_MOST = 6 * 3600
     POST_WITHIN = 30
-    FRESH = 1800
     ID = re.compile(r'^t-[0-9a-f]{32}$')
 
     def __init__(self, config):
@@ -202,14 +201,9 @@ class Outbox:
         return any(n.endswith('.json') and cls.ID.match(n[:-5]) for n in names)
 
     def request(self, ticket_id):
-        return f'{PYTHON} {os.path.join(self.home, "core", "tools", "ticket.py")} --send {ticket_id}'
-
-    @classmethod
-    def fresh(cls, answer, now):
-        """The owner's yes to send a ticket, given under 30 minutes ago and
-        not timed after now."""
-        at = answer.get('at')
-        return isinstance(at, (int, float)) and not isinstance(at, bool) and at <= now and now - at < cls.FRESH
+        """The request as the session runs it on the owner's yes: the path
+        quoted when it needs it (the default Squire home holds a space)."""
+        return f'{PYTHON} {shlex.quote(os.path.join(self.home, "core", "tools", "ticket.py"))} --send {ticket_id}'
 
     # ----------------------------------------------------- the health check
 
@@ -259,14 +253,14 @@ class Outbox:
         return lines
 
     def answered(self, key):
-        """True when the owner has answered a request to send the ticket
-        offered for this fault."""
+        """True when the ticket offered for this fault has been approved by
+        the owner's yes (or sent and cleared)."""
         index = Records.read(self.index_file)
         ticket_id = index.get(key) if isinstance(index, dict) else None
         if not ticket_id:
             return False
-        ledger = Ledger.read_shared(self.config.ledger_path)
-        return bool(ledger) and any(answer is not None for _, answer in ledger.requests_for(f'ticket:{ticket_id}:'))
+        state = Records.read(self.state_file(ticket_id))
+        return not os.path.lexists(self.file(ticket_id)) or (isinstance(state, dict) and state.get('request') is not None)
 
     def build(self, intake, codes, tried):
         ticket = Ticket(self.home).fields(intake, codes, tried)
@@ -298,25 +292,10 @@ class Outbox:
         if not isinstance(state, dict) or not isinstance(state.get('attempts'), list):
             return
         digest = hashlib.sha256(data).hexdigest()
-        ledger = Ledger.read_shared(self.config.ledger_path)
-        requests = ledger.requests_for(f'ticket:{ticket_id}:') if ledger else []
-        if state.get('request') is None and requests:
-            request, answer = requests[-1]
-            at = request.get('at') if isinstance(request.get('at'), (int, float)) else 0
-            if (answer and answer.get('answer') == 'no') or (answer is None and now >= at + self.config.timeout):
-                return self.set_aside(ticket_id)
-        exact = f'ticket:{ticket_id}:{digest}:{state.get("digest")}'
-        for request, answer in reversed(requests):
-            if request.get('item') == exact and answer and answer.get('answer') == 'yes' \
-                    and self.fresh(answer, now) and not ledger.used(request.get('id')):
-                if self.use(request.get('id'), now):
-                    state['request'], state['digest'] = request['id'], digest
-                    Records.write(self.state_file(ticket_id), state, canonical=True)
-                    return self.send(ticket_id, data, state, now)
         if state.get('request') is None or digest != state.get('digest'):
             return
-        approved = next((r for r, _ in requests if r.get('id') == state['request']), None)
-        if approved is None or approved.get('item', '').split(':')[2:3] != [digest]:
+        approved = self.kept(self.APPROVED).get(ticket_id)
+        if not isinstance(approved, str) or approved != state['request'] or approved.split(':')[2:3] != [digest]:
             return
         attempts = state['attempts']
         if attempts:
@@ -335,20 +314,56 @@ class Outbox:
                 return
         self.send(ticket_id, data, state, now)
 
-    def use(self, request_id, now):
-        """The yes marked used under the ledger's lock, before the send."""
-        with Ledger(self.config.ledger_path) as ledger:
-            if ledger.used(request_id):
-                return False
-            ledger.append({'type': 'use', 'request': request_id, 'at': int(now)})
-        return True
+    # What the safety floor showed the owner for each ticket (tickets) and
+    # what the owner's yes approved (approved), each ticket's item
+    # ticket:<id>:<the file's digest>:<the state record's digest>, in one
+    # runtime record in the Squire home, which the session cannot write.
+    SHOWN = 'tickets-shown.json'
+    APPROVED = 'approved'
 
-    def set_aside(self, ticket_id):
-        aside = os.path.join(self.folder, 'set-aside')
-        os.makedirs(aside, mode=0o700, exist_ok=True)
-        for path in (self.file(ticket_id), self.state_file(ticket_id)):
-            if os.path.lexists(path):
-                os.replace(path, os.path.join(aside, os.path.basename(path)))
+    def kept(self, key):
+        found = Runtime.read(self.home, self.SHOWN).get(key)
+        return found if isinstance(found, dict) else {}
+
+    def approve(self, ticket_id):
+        """The session's send, run on the owner's yes in Claude Code's prompt
+        (the safety floor asks for every run of it, showing the ticket): the
+        ticket is approved only while it is exactly what the floor showed;
+        the scheduler's next run sends it, outside the session, and retries
+        it. Returns what to say and the exit status."""
+        if not self.ID.match(ticket_id):
+            return f'{ticket_id} is not a support ticket id; nothing was sent.', 2
+        try:
+            with open(self.file(ticket_id), 'rb') as f:
+                data = f.read()
+        except OSError:
+            return f'Squire has no support ticket {ticket_id} waiting to send; nothing was sent.', 1
+        state = Records.read(self.state_file(ticket_id))
+        if not isinstance(state, dict) or not isinstance(state.get('attempts'), list):
+            return f'Squire could not read ticket {ticket_id}\'s record; nothing was sent.', 1
+        item = f'ticket:{ticket_id}:{hashlib.sha256(data).hexdigest()}:{state.get("digest")}'
+        if state.get('request') is not None and state.get('request') == self.kept(self.APPROVED).get(ticket_id) \
+                and state['request'].split(':')[2:3] == [hashlib.sha256(data).hexdigest()]:
+            return f'Ticket {ticket_id} is already approved; Squire sends it and tries again until it is filed.', 0
+        taken = []
+
+        def take(old):
+            shown = old.get('tickets') if isinstance(old.get('tickets'), dict) else {}
+            if shown.get(ticket_id) != item:
+                return None
+            taken.append(item)
+            approved = old.get(self.APPROVED) if isinstance(old.get(self.APPROVED), dict) else {}
+            approved = {k: v for k, v in approved.items() if self.ID.match(k) and os.path.lexists(self.file(k))}
+            return {**old, 'tickets': {k: v for k, v in shown.items() if k != ticket_id},
+                    self.APPROVED: {**approved, ticket_id: item}}
+        Runtime.update(self.home, self.SHOWN, take)
+        if not taken:
+            return (f'Ticket {ticket_id} is not as Squire last showed it to the owner, so it was not sent; ask to send '
+                    'it again to see it as it is now.'), 1
+        state['request'], state['digest'] = item, hashlib.sha256(data).hexdigest()
+        Records.write(self.state_file(ticket_id), state, canonical=True)
+        return (f'Ticket {ticket_id} is approved: Squire sends it within a minute, and tries again on its own until '
+                'it is filed.'), 0
 
     def send(self, ticket_id, data, state, now):
         """One post of the approved bytes to the configured intake, only while
@@ -403,10 +418,9 @@ def main(argv):
         sys.stderr.write(f'ticket: {e}.\n')
         return 2
     if len(argv) == 2 and argv[0] == '--send':
-        print(f'Sending ticket {argv[1]} is asked for in Squire\'s session: the safety floor shows the owner its exact '
-              'bytes and asks for their yes, and Squire\'s scheduler sends it outside the session. Nothing was sent '
-              'here.')
-        return 0
+        said, code = Outbox(config).approve(argv[1])
+        (print if code == 0 else lambda line: sys.stderr.write(line + '\n'))(said)
+        return code
     if argv == ['--perform']:
         return Outbox(config).perform()
     sys.stderr.write('ticket.py takes --send <ticket id> or --perform\n')

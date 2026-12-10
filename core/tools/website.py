@@ -7,7 +7,9 @@ each as one command, on the owner's yes to that run:
     /usr/bin/python3 '<Squire home>/core/tools/website.py' deploy '<site folder>' <site name>
 
 set-up takes the owner's short-lived set-up token from the Keychain only
-(the secret cloudflare-set-up, through Squire's secret helper), checks that
+(the secret cloudflare-set-up, through Squire's secret helper; when it is
+not there, set-up names the command that opens Squire's key window for it,
+where the owner gives it, never in the chat), checks that
 it holds Account API Tokens Write and Billing Read, reads every page of the
 account's subscriptions and counts any it cannot read as free (a price of
 exactly 0) as paid, naming each with its price to the owner, warning that it
@@ -56,6 +58,7 @@ import mimetypes
 import os
 import re
 import secrets
+import shlex
 import socket
 import ssl
 import stat
@@ -166,8 +169,9 @@ class SetUp:
         self.keep_paid = keep_paid is True
         account = account.lower() if isinstance(account, str) else ''
         if not self.ACCOUNT.fullmatch(account):
-            raise Refused(f'{account or "that"} is not a Cloudflare account id (32 letters and digits, from the '
-                          'account\'s page on Cloudflare). Nothing was done on any account')
+            raise Refused(f'{account or "that"} is not a Cloudflare account id (32 letters and digits: sign in at '
+                          'dash.cloudflare.com and it is just after dash.cloudflare.com/ in the address bar). '
+                          'Nothing was done on any account')
         self.account = account
         self.api = Cloudflare.of(config)
         self.helper = Keychain.helper(config)
@@ -179,15 +183,25 @@ class SetUp:
         self.removed = False
         self.left = []
 
+    KEY_FOR = 'your short-lived Cloudflare set-up key, to set up websites on your own Cloudflare account'
+
+    def key_window(self):
+        """The command that opens Squire's key window for the set-up key."""
+        script = os.path.join(CORE, 'tools', 'secret.py')
+        return f'/usr/bin/python3 {shlex.quote(script)} ask {self.SET_UP_SECRET} {shlex.quote(self.KEY_FOR)}'
+
     def run(self):
         """What the set-up says, and whether it is done."""
         try:
             self.helper.check('Nothing was done on the account')
             self.token = self.helper.fetch(self.SET_UP_SECRET).decode('utf-8')
         except (SquireError, UnicodeDecodeError) as e:
-            raise Refused(f'it needs the owner\'s short-lived set-up token in the Keychain as {self.SET_UP_SECRET}, '
-                          f'stored with Squire\'s secret helper (secret.py set {self.SET_UP_SECRET}, the token on '
-                          f'stdin), and never any other way ({e}). Nothing was done on the account')
+            why = str(e).rstrip(' .')
+            done = '' if why.endswith('Nothing was done on the account') else '. Nothing was done on the account'
+            raise Refused(f'it needs the owner\'s short-lived Cloudflare set-up key, given in Squire\'s own window '
+                          f'(never in the chat): {self.key_window()} The window says how to make the key: '
+                          f'{self.helper.HOW[self.SET_UP_SECRET]} Then run the set-up again ({why}'
+                          f'){done}')
         done, said = False, []
         try:
             said.append(self.steps())

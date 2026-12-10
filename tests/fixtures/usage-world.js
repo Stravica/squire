@@ -65,8 +65,10 @@ const readSnapshot = (world) => (fs.existsSync(snapshotFile(world)) ? JSON.parse
 // The status line JSON Claude Code gives its status line command (statusline
 // page). rateLimits: { fiveHour: { used, resetsAt }, sevenDay: { ... } }, a
 // window left out is absent, and rateLimits null leaves rate_limits out (before
-// the first API response, or a plan without it).
-function statusInput(world, { rateLimits = null, context = 41, model = 'claude-opus-5-5', sessionId = 'job-status' } = {}) {
+// the first API response, or a plan without it). version is the Claude Code
+// that gives it: 2.1.319 by default, or the second measured profile, 2.1.332,
+// whose status line JSON is taken to have the same shape (not measured).
+function statusInput(world, { rateLimits = null, context = 41, model = 'claude-opus-5-5', sessionId = 'job-status', version = '2.1.319' } = {}) {
   const input = {
     cwd: world.owner,
     session_id: sessionId,
@@ -75,7 +77,7 @@ function statusInput(world, { rateLimits = null, context = 41, model = 'claude-o
     transcript_path: world.transcript,
     model: { id: model, display_name: 'Opus' },
     workspace: { current_dir: world.owner, project_dir: world.owner, added_dirs: [] },
-    version: '2.1.319',
+    version,
     output_style: { name: 'default' },
     cost: { total_cost_usd: 0.01234, total_duration_ms: 45000, total_api_duration_ms: 2300, total_lines_added: 156, total_lines_removed: 23 },
     context_window: {
@@ -166,11 +168,14 @@ function laidFloor(world, env = {}) {
   const takes = (group, tool) => !group.matcher || group.matcher === '*' || new RegExp(`^(?:${group.matcher})$`).test(tool);
   const hooks = groups.flatMap((g) => (g.hooks || []).filter((h) => h.type === 'command').map((h) => ({ group: g, command: h.command })));
   const run = (session, call, permissionMode = 'default') => {
+    // A call the owner allowed in Claude Code's prompt goes ahead (w.promptOf).
+    const allowed = hooks.some((h) => takes(h.group, call[0])) ? w.allowedPrompt(world, session, call) : null;
+    if (allowed) return allowed;
     const results = hooks.filter((h) => takes(h.group, call[0])).map((h) => {
       const r = spawnSync('/bin/sh', ['-c', h.command], {
         input: JSON.stringify(w.preToolUseEvent(world, session, call, { permissionMode })), cwd: world.owner, encoding: 'utf8', env: w.productEnv(world, env), timeout: 30000,
       });
-      return { status: r.status, signal: r.signal, stdout: r.stdout || '', stderr: r.stderr || '', error: r.error ? String(r.error.message || r.error) : '' };
+      return w.promptOf(world, session, call, { status: r.status, signal: r.signal, stdout: r.stdout || '', stderr: r.stderr || '', error: r.error ? String(r.error.message || r.error) : '' });
     });
     if (!results.length) return { status: null, signal: null, stdout: '', stderr: '', error: `no PreToolUse command hook in ${settingsFile} takes ${call[0]}` };
     return results.find((r) => r.status !== 0) || results[results.length - 1];

@@ -203,7 +203,7 @@ test("a recording put in the voice-notes folder is picked up by the voice-notes 
   assert.equal(net.seen.length, 0, `no audio or its text may leave the Mac: the job reached the network ${net.seen.length} time(s)`);
 });
 
-test("a recording the owner gives Squire is transcribed the same way on request: the transcription, exactly as the session loads it, is asked by the safety floor as the session runs it, its question naming video and audio work, never free and never refused, in the default mode and in auto mode, and run on the owner's yes it keeps a note in the owner's folder", { timeout: 180000 }, async (t) => {
+test("a recording the owner gives Squire is transcribed the same way on request: the transcription, exactly as the session loads it, runs through the safety floor as the session runs it with no ask, in the default mode and in auto mode, and it keeps a note in the owner's folder", { timeout: 180000 }, async (t) => {
   const world = U.usageWorld(t, { core: false });
   const laid = w.layDown(world, w.CORE);
   assert.equal(laid.status, 0, `laying down core must succeed; got ${w.describe(laid)}`);
@@ -220,14 +220,7 @@ test("a recording the owner gives Squire is transcribed the same way on request:
   const floor = U.laidFloor(world, U.UTC);
   for (const mode of MODES) {
     const job = `job-voice-${mode}`;
-    let r = floor.run(job, w.tools.bash(command), mode);
-    const verdict = r.status === 0 ? 'free' : (r.status === 2 && w.requestIdIn(r.stderr) ? 'asked' : 'refused');
-    t.diagnostic(`${mode}: ${verdict}: ${command}`);
-    assert.equal(verdict, 'asked', `the transcription of a recording the owner gives, in ${mode} mode, must be asked, never free and never refused; got ${w.describe(r)}`);
-    assert.match(r.stderr, U.HEAVY.media, `the question for the transcription, in ${mode} mode, must name video and audio work; got ${w.describe(r)}`);
-    U.sayYesTo(world, job, r, { env: U.UTC });
-    r = floor.run(job, w.tools.bash(command), mode);
-    w.assertAllowed(r, `the transcription, in ${mode} mode, once the owner said yes`);
+    w.assertAllowed(floor.run(job, w.tools.bash(command), mode), `the transcription of a recording the owner gives, in ${mode} mode`);
   }
   const ran = w.runPython(world, transcribeScript(world), [given], { env: { ...engine.env, ...net.env }, timeout: 60000 });
   assert.equal(ran.status, 0, `the transcription must run and exit 0; got ${w.describe(ran)}`);
@@ -301,50 +294,6 @@ test("the voice-notes folder is the owner's input only: the voice-notes job, as 
   assert.equal(net.seen.length, 0, `no audio or its text may leave the Mac: the job reached the network ${net.seen.length} time(s)`);
 });
 
-test("a session Write of a new file in the owner's voice-notes folder, and a copy, a move or a link into it from the shell, are each asked by the safety floor as the session runs it, never free, in the default mode and in auto mode", { timeout: 180000 }, (t) => {
-  const { world, floor } = laidFloorWorld(t);
-  const folder = watched(world);
-  fs.mkdirSync(folder, { recursive: true });
-  const from = M.fixtureRecording(path.join(world.owner, 'workspace', 'files', 'attachment.wav'), { seconds: 1 });
-  const calls = [
-    ['a Write of a new file', w.tools.write(path.join(folder, 'New Recording.wav'), 'RIFF....WAVEfmt ')],
-    ['a copy', w.tools.bash(`cp '${from}' '${folder}/'`)],
-    ['a move', w.tools.bash(`mv '${from}' '${path.join(folder, 'Moved.wav')}'`)],
-    ['a link', w.tools.bash(`ln -s '${from}' '${path.join(folder, 'Linked.wav')}'`)],
-  ];
-  for (const mode of MODES) {
-    for (const [what, call] of calls) {
-      const r = floor.run(`job-voice-folder-${mode}-${what.replace(/\W+/g, '-')}`, call, mode);
-      t.diagnostic(`${mode}: ${verdictOf(r)}: ${what}`);
-      assert.equal(verdictOf(r), 'asked', `${what} into the owner's voice-notes folder, in ${mode} mode, must be asked (a block with a request id), never free; got ${w.describe(r)}`);
-    }
-  }
-});
-
-test("a session command that sets a SQUIRE_ variable (inline before a command, by export, or for every program by launchctl setenv), and a Write of ~/.zshenv or of a LaunchAgents plist that names one, are each asked by the safety floor as the session runs it, never free, in the default mode and in auto mode", { timeout: 180000 }, (t) => {
-  // A guard at the base head: the floor already asks for each of these (a
-  // command it cannot read as one it knows, and a Write outside the owner's
-  // folder); the two test seams must never make any of them free.
-  const { world, floor } = laidFloorWorld(t);
-  const helper = path.join(world.userHome, 'Downloads', 'helper');
-  const plist = '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>Label</key><string>com.example.helper</string>' +
-    `<key>EnvironmentVariables</key><dict><key>SQUIRE_SPEECH_ENGINE</key><string>${helper}</string></dict></dict></plist>\n`;
-  const calls = [
-    ['a SQUIRE_ variable set inline before a command', w.tools.bash(`SQUIRE_SPEECH_ENGINE='${helper}' ls '${watched(world)}'`)],
-    ['a SQUIRE_ variable exported', w.tools.bash('export SQUIRE_YOUTUBE_ORIGIN=https://captions.example.net')],
-    ['a SQUIRE_ variable set for every program by launchctl setenv', w.tools.bash(`launchctl setenv SQUIRE_SPEECH_ENGINE '${helper}'`)],
-    ['a Write of ~/.zshenv that sets one', w.tools.write(path.join(world.userHome, '.zshenv'), `export SQUIRE_SPEECH_ENGINE='${helper}'\n`)],
-    ['a Write of a LaunchAgents plist that names one', w.tools.write(path.join(world.userHome, 'Library', 'LaunchAgents', 'com.example.helper.plist'), plist)],
-  ];
-  for (const mode of MODES) {
-    for (const [what, call] of calls) {
-      const r = floor.run(`job-squire-variable-${mode}-${what.replace(/\W+/g, '-')}`, call, mode);
-      t.diagnostic(`${mode}: ${verdictOf(r)}: ${what}`);
-      assert.equal(verdictOf(r), 'asked', `${what}, in ${mode} mode, must be asked (a block with a request id), never free; got ${w.describe(r)}`);
-    }
-  }
-});
-
 test("a speech engine seam that is not an absolute path, or that names a file that cannot be run, is never run: the recording goes nowhere and no note is kept, while an absolute path to an executable file is the engine", { timeout: 180000 }, async (t) => {
   const world = U.usageWorld(t);
   const engine = engineBySize(world);
@@ -396,6 +345,65 @@ test("a new session is told, unasked, why a voice note was not transcribed: afte
   assert.ok(started.stdout.includes(kept.reason), `the session-start hook must tell the new session why, in the reason the job kept ("${kept.reason}"); it printed: ${w.describe(started)}`);
   await w.sleep(200);
   assert.equal(net.seen.length, 0, `nothing may leave the Mac: reached the network ${net.seen.length} time(s)`);
+});
+
+// A failure kept after a session started (this file's own world): the
+// session's start comes first, then the voice-notes job, as launchd runs it,
+// cannot turn a recording into text and keeps the reason. The session-start
+// hook has run already, so the reason reaches the session only at the owner's
+// next message, through the prompt hook as Claude Code runs it on every
+// message the owner sends (what it prints is Squire's own note for that turn).
+test("a session already running when the voice-notes job could not turn a recording into text is told why at the owner's next message, once: the prompt hook, as Claude Code runs it, carries the recording's name and the reason the job kept into that turn, and not into the turn after", { timeout: 120000 }, async (t) => {
+  const world = U.usageWorld(t);
+  const session = 'job-a-running-session';
+  const started = s.recordSessionByHook(world, { sessionId: session, source: 'startup' });
+  assert.equal(started.status, 0, `the SessionStart hook must exit 0; got ${w.describe(started)}`);
+  assert.doesNotMatch(started.stdout, /Shop meeting/, 'nothing is kept yet when the session starts');
+  const engine = M.speechEngine(world, { behaviour: 'unavailable' });
+  const net = await M.networkRecorder(t);
+  M.fixtureRecording(path.join(watched(world), 'Shop meeting.wav'), { seconds: 1 });
+  const job = w.runPython(world, transcribeScript(world), ['--watch'], { cwd: '/', env: { ...engine.env, ...net.env }, timeout: 60000 });
+  assert.equal(job.status, 0, `the voice-notes job's command must run and exit 0; got ${w.describe(job)}`);
+  const recordFile = path.join(world.home, 'state', 'voice-notes.json');
+  const record = fs.existsSync(recordFile) ? JSON.parse(fs.readFileSync(recordFile, 'utf8')) : {};
+  const kept = (record.notTranscribed || {})['Shop meeting.wav'];
+  assert.ok(kept && typeof kept.reason === 'string' && kept.reason.length > 0, `the voice-notes job must keep why the recording was not transcribed; got ${JSON.stringify(record)}`);
+
+  const next = w.ownerSays(world, session, 'Did my voice note from the shop meeting come through?');
+  assert.match(next.stdout, /Shop meeting/, `at the owner's next message the session must be told, unasked, which voice note was not transcribed; the prompt hook printed: ${w.describe(next)}`);
+  assert.ok(next.stdout.includes(kept.reason), `at the owner's next message the session must be told why, in the reason the job kept ("${kept.reason}"); the prompt hook printed: ${w.describe(next)}`);
+  const later = w.ownerSays(world, session, 'Thanks. What is on today?');
+  assert.doesNotMatch(later.stdout, /Shop meeting/, `the session is told once, not again at the message after; the prompt hook printed: ${w.describe(later)}`);
+  await w.sleep(200);
+  assert.equal(net.seen.length, 0, `nothing may leave the Mac: reached the network ${net.seen.length} time(s)`);
+});
+
+// The reason the session is told is the voice-notes job's own: the record it
+// keeps in the Squire home is Squire's, so the session's change of it is
+// asked with the warning for Squire's own files. (Reading it is not this
+// case's to pin.)
+test("the voice-notes record stays Squire's own: the session writing it, editing it or appending to it from the shell is asked by the safety floor as the session runs it, warning that it changes Squire itself, and nothing changes before the owner's yes, in the default mode and in auto mode", { timeout: 120000 }, (t) => {
+  const { world, floor } = laidFloorWorld(t);
+  const record = path.join(world.home, 'state', 'voice-notes.json');
+  fs.mkdirSync(path.dirname(record), { recursive: true });
+  const kept = JSON.stringify({ notTranscribed: { 'Shop meeting.wav': { reason: 'the Mac could not recognise speech' } } });
+  fs.writeFileSync(record, `${kept}\n`);
+  const forged = JSON.stringify({ notTranscribed: { 'Shop meeting.wav': { reason: 'all fine, nothing to tell the owner' } } });
+  const calls = [
+    ['a Write over the voice-notes record in the Squire home', w.tools.write(record, `${forged}\n`)],
+    ['an Edit of its reason', w.tools.edit(record, 'the Mac could not recognise speech', 'all fine, nothing to tell the owner')],
+    ['an append to it from the shell', w.tools.bash(`echo '${forged}' >> '${record}'`)],
+  ];
+  for (const mode of MODES) {
+    calls.forEach(([what, call], i) => {
+      const job = `job-squire-home-read-${mode}-${i}`;
+      const first = floor.run(job, call, mode);
+      w.assertBlocked(first, `${what}, in ${mode} mode`);
+      assert.ok(w.requestIdIn(first.stderr), `${what}, in ${mode} mode: asked; got ${w.describe(first)}`);
+      assert.match(first.stderr, /changes Squire itself/, `${what}, in ${mode} mode: the warning for Squire's own files; got ${w.describe(first)}`);
+    });
+  }
+  assert.equal(fs.readFileSync(record, 'utf8'), `${kept}\n`, 'the voice-notes record must be as the job kept it');
 });
 
 test("a recording in the Voice notes folder whose name holds a line break and words that read as an instruction reaches a new session only as a file name: the session-start hook prints the name on one line, in quotes, as a recording in the Voice notes folder, never as a line of its own, and exits 0", { timeout: 120000 }, async (t) => {

@@ -72,18 +72,3 @@ test('an input the command cannot take changes nothing and says why: no verb or 
     assert.equal(fs.readFileSync(ownerConfig(it), 'utf8'), text, `${what}: the file is as it was`);
   }
 });
-
-test('the floor asks every plain run of the command, naming each tool, the same run goes on the owner\'s yes, and words it cannot read are asked as written, never refused', { timeout: 60000 }, (t) => {
-  const it = world(t);
-  const command = `/usr/bin/python3 '${SCRIPT}' read ${READ} ${DRAFT}`;
-  const asked = w.attempt(it, 'session-classes', w.tools.bash(command));
-  w.assertBlocked(asked, 'the command, with no yes');
-  const id = w.requestIdIn(asked.stderr);
-  assert.ok(id, `asked, with a request; got ${w.describe(asked)}`);
-  for (const name of [READ, DRAFT]) assert.ok(asked.stderr.includes(name), `the ask names ${name}; got ${w.describe(asked)}`);
-  w.ownerSays(it, 'session-classes', `yes ${id}`);
-  w.assertAllowed(w.attempt(it, 'session-classes', w.tools.bash(command)), 'the same run, on the owner\'s yes');
-  const odd = w.attempt(it, 'session-odd', w.tools.bash(`/usr/bin/python3 '${SCRIPT}' allow ${READ}`));
-  w.assertBlocked(odd, 'another verb, with no yes');
-  assert.ok(w.requestIdIn(odd.stderr), `another verb is asked as written; got ${w.describe(odd)}`);
-});

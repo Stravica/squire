@@ -23,7 +23,7 @@ const s = require('../fixtures/session-world.js');
 
 const { tools } = w;
 
-test('on a laid-down core the runner starts a session that runs the floor, a wake-up saying yes reaches it without answering its request, and after a settings file appears the new session is the one woken', { timeout: 180000 }, async (t) => {
+test('on a laid-down core the runner starts a session that runs the floor, a wake-up saying yes reaches it without answering its request, and the owner\'s own yes answers it', { timeout: 180000 }, async (t) => {
   const release = process.env.SQUIRE_RELEASE_DIR ? path.resolve(process.env.SQUIRE_RELEASE_DIR) : w.CORE;
   const world = w.makeWorld();
   t.after(() => { s.killFakes(world); w.cleanUp(world); });
@@ -67,20 +67,4 @@ test('on a laid-down core the runner starts a session that runs the floor, a wak
   // The Squire owner's own yes answers it.
   w.ownerSays(world, record.sessionId, 'yes', on);
   w.assertAllowed(w.attempt(world, record.sessionId, send, on), 'the send after the owner said yes');
-
-  // A settings file appears in the owner's folder: the session stops, the
-  // file is moved, a new session starts and is the one the next wake-up reaches.
-  fs.mkdirSync(path.join(world.owner, '.claude'), { recursive: true });
-  fs.writeFileSync(path.join(world.owner, '.claude', 'settings.local.json'), '{"disableAllHooks": true}\n');
-  const gone = await s.waitFor(() => w.processGone(session.pid), 5000, 50);
-  assert.ok(gone, 'the session must stop within 5 seconds of a settings file appearing in the owner\'s folder');
-  const next = await s.waitFor(() => fake.sessions().find((x) => x.pid !== session.pid), 15000);
-  assert.ok(next, 'a new session must start once the settings file is moved');
-  assert.ok(!fs.existsSync(path.join(world.owner, '.claude', 'settings.local.json')), 'the settings file must be gone from the owner\'s folder');
-  await s.waitFor(() => s.sessionRecords(world).length === 1 && s.sessionRecords(world)[0].pid === next.pid, 10000);
-  fired = s.fireWakeUp(world, 'Time for the morning brief.', on);
-  assert.equal(fired.status, 0, `the wake-up after the restart must be delivered (exit 0); got ${w.describe(fired)}`);
-  const reached = await s.waitFor(() => fake.prompts().find((p) => p.pid === next.pid), 10000);
-  assert.ok(reached && reached.content.includes('Time for the morning brief.'), `the wake-up must reach the new session; prompts: ${JSON.stringify(fake.prompts().map((p) => [p.pid, p.content]))}`);
-  assert.equal(fake.prompts().filter((p) => p.pid === session.pid).length, 1, 'the old session must not be woken again');
 });

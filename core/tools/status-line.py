@@ -18,6 +18,9 @@ runtime/limits.json, once per window and reset, for the upgrade advice.
 
 It prints at most one plain line for the status display, and always exits
 0; input it cannot read as JSON changes nothing, so the snapshot only ages.
+Claude Code runs no status line under Remote Control, so Squire's plan usage
+reader (core/tools/plan-usage.py) writes the same snapshot from a small
+headless call when the owner asks.
 The Squire home is SQUIRE_HOME, or the default one when that is unset.
 """
 
@@ -62,27 +65,11 @@ def snapshot_of(data, now):
 
 def note_limits(home, snapshot, now):
     """Records each window seen at 100% in runtime/limits.json, once per
-    window and reset (resets within a minute of each other are one), with
-    when it was first seen; records older than 30 days are dropped."""
-    from squire import SAME_LIMIT, Runtime, is_number
+    window and reset (squire.note_limits, which the plan usage reader feeds
+    too); records older than 30 days are dropped."""
+    from squire import note_limits as note
 
-    seen = [(key, snapshot[key]['resetsAt']) for key, _, _ in FIELDS
-            if snapshot[key] and snapshot[key]['usedPercent'] >= LIMIT_AT]
-    if not seen:
-        return
-
-    def change(data):
-        kept = [limit for limit in (data.get('limits') if isinstance(data.get('limits'), list) else [])
-                if isinstance(limit, dict) and is_number(limit.get('seenAt')) and now - limit['seenAt'] < KEEP]
-        added = False
-        for key, resets_at in seen:
-            if not any(limit.get('window') == key and is_number(limit.get('resetsAt'))
-                       and abs(limit['resetsAt'] - resets_at) <= SAME_LIMIT for limit in kept):
-                kept.append({'window': key, 'resetsAt': resets_at, 'seenAt': int(now)})
-                added = True
-        return {'limits': kept} if added else None
-
-    Runtime.update(home, 'limits.json', change)
+    note(home, snapshot, now, KEEP, LIMIT_AT)
 
 
 def note_context(home, data, snapshot, now):

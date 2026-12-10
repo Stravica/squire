@@ -13,7 +13,29 @@
 //   sw_vers, sysctl, id      the Mac's version, memory and the user's groups
 //   xcode-select             Apple's command line tools: present or absent,
 //                            and what --install does (installs, or keeps
-//                            reporting that it is still installing)
+//                            reporting that it is still installing, or,
+//                            when a case sets toolsInstall 'installsAfter',
+//                            installs toolsInstallMs after it was asked, 10
+//                            seconds unless the case says, while xcode-select
+//                            -p answers absent; a world model of Apple's
+//                            installer taking some seconds, not a measured
+//                            time)
+//   xcrun, swiftc            only when a case makes the world with
+//                            mac.speechBuild ({ ms }): an xcrun that answers
+//                            --find swiftc with a fake swiftc in the tools
+//                            folder and knows no SDK, and that swiftc, which
+//                            records its arguments and the architecture the
+//                            world says it runs as (as the fake arch and
+//                            sysctl model it: under 'translated', x86_64
+//                            until arch -arm64 has run, then arm64; under an
+//                            Intel cpu, x86_64; with no cpu set,
+//                            'unmodelled'), takes ms (4 seconds unless the
+//                            case says), then writes a stand-in file where -o
+//                            names and records its end. Without the option
+//                            neither exists and the world's xcrun stays the
+//                            Mac's own link, as before. A world model, not a
+//                            measured build; no case reaches the Mac's own
+//                            Apple tools through it
 //   curl                     the download of Claude Code's installer, which
 //                            serves a fake installer (or fails, times out, is
 //                            cut short, finds no network, or is slow); and
@@ -31,8 +53,110 @@
 //   osascript                set-up's own windows: each answered by its title
 //                            from the test's answers (one answer, a sequence
 //                            of answers, or an answer given once a file the
-//                            test makes appears), and recorded
-//   open                     the browser: records what it was asked to open
+//                            test makes appears), and recorded: its title,
+//                            its text, its script's lines (each -e line, so
+//                            an activate is seen), its process, the moment
+//                            its process started (opened) and, in
+//                            dialogs-closed.jsonl, the moment it ended
+//                            (closed), so a case can build set-up's window
+//                            timeline across the zsh half and the Python
+//                            half; a window ended by SIGKILL records no end,
+//                            and its end is read as its last sign of life (a
+//                            heartbeat every 50 ms) plus 100 ms, the world's
+//                            resolution. "Squire: setting up" is set-up's
+//                            progress window: it is never answered and stays
+//                            up until set-up closes it, as a window with a
+//                            Hide button left on screen does (the owner never
+//                            presses Hide in this world). An answer may also
+//                            wait: { afterMs, then } gives then once afterMs
+//                            have passed, as an owner who reads first does.
+//                            Each window also records when its activate takes
+//                            effect: activation, a latency after its process
+//                            started that a case sets per title
+//                            (mac.activation: { [title]: ms, default: ms }),
+//                            0 unless the case says (the world's default, not
+//                            measured: a window comes forward as it opens, as
+//                            this world had it before). The bound is 2170 ms,
+//                            MEASURED on a real Mac: 20 runs under a 10-core
+//                            load, the largest start-to-front 2.170 s, and
+//                            every window that reached the front took 2.073 to
+//                            2.170 s from its process start. Its caveat: it
+//                            was measured with the test login in the
+//                            background, not on screen; a coarser 0.5 s
+//                            sampler gave up to 2.54 s for the same runs; on
+//                            screen it was not measured. Set-up's own
+//                            Windows.DRAWN = 1.0 (core/tools/set-up.py) is the
+//                            code's convention, not a measurement, and the
+//                            bound is over it. The order measured there (the
+//                            later-started window in front 20 of 20) is NOT a
+//                            rule here: a real Mac on screen showed the
+//                            opposite, so a case may make earlier windows
+//                            slower than later ones. A window ended before its
+//                            activation takes effect never comes forward
+//   open                     the browser: records what it was asked to open;
+//                            for a claude.ai address it also writes the
+//                            client record the 2.1.332 profile's server reads
+//                            (session-world.js): the page opened and, unless
+//                            the case says the owner sends nothing, the
+//                            Squire owner's first message "hello" one second
+//                            later (mac.client: { text, afterMs }, text null
+//                            for none)
+//   sysctl, uname, arch      the processor, only when a case sets mac.cpu
+//                            (otherwise the Mac's own answers pass through,
+//                            unrecorded): 'translated' (an Apple silicon Mac
+//                            opening Squire under Rosetta: uname -m answers
+//                            x86_64, sysctl.proc_translated 1 and
+//                            hw.optional.arm64 1, until the fake arch has run
+//                            a command with -arm64, after which every answer
+//                            is native: arm64, 0, 1), 'intel' (x86_64, 0,
+//                            0) or 'intel-unreadable' (x86_64, and both
+//                            sysctl names unknown, exit 1; the error's words
+//                            are the world's own). arch records each call;
+//                            with -arm64 it runs the rest of its arguments as
+//                            the command and exits with its status. These
+//                            answers are the world's model of macOS's, not
+//                            measured under Rosetta; that Rosetta passes to
+//                            set-up's children is a HYPOTHESIS a real Mac
+//                            settles
+//
+// How Finder opens the app (openApp), READ on a real Mac with copies of the
+// app's own executable and with small apps of the same kind, never measured
+// as a mechanism: the world models the rule as it was read, not how macOS
+// decides it. Every launch (the first open, runApp, and a fresh one) is
+// recorded in launches.jsonl. A window process carries the app's name only if
+// it is the first window process of its launch to start while the launched
+// process lives (descended from it); every later one is plain "osascript".
+// That is READ for set-up's Python windows; whether a second window started by
+// the executable's own zsh would carry the name was not read, so nothing here
+// depends on it. A launch whose first window has come up has checked in. A
+// second open then does one of three things:
+//   (a) a window carrying the app's name is up: nothing runs, and that window
+//       comes forward (an activation at the moment of the open, the world's
+//       convention; the real reading was in front within 3 seconds);
+//   (b) the launched process lives and no window carrying the name is up:
+//       nothing runs, nothing comes forward, and a launch is recorded that
+//       never checks in (on the real Mac this is INFERRED to be the bouncing
+//       Dock icon);
+//   (c) neither: the app runs afresh with Finder's environment (appEnv), as a
+//       new launch.
+// What this world cannot show: a real reopen Apple event, how macOS itself
+// decides which process carries an app's name, Rosetta, the Dock, App
+// Translocation of a quarantined download, and what is in front to the
+// owner's eye.
+//
+// The end of a run (runApp): the app's own process has ended and set-up's
+// lock (set-up.lock in the Squire home) is free, and has stayed free for
+// RUN_SETTLE_MS (a second, the world's convention, not measured), so a run
+// whose set-up goes on in a process of its own is waited for. A lock held
+// before the run started (another set-up's) is not this run's. The lock is
+// read without taking it, with fcntl's F_GETLK, as zsh's zsystem flock takes
+// it; a lock of another kind is read as the processes with the file open,
+// less the world's windows. killWhen and the time-out reach whatever holds
+// that lock for this run as well as the app's process group.
+//
+// Claude Code's profile: makeInstallerWorld's profile option ('2.1.319', the
+// default, or '2.1.332') is the Remote Control profile of the fake session
+// (session-world.js) and the version the fake Claude Code answers.
 //
 // The fake installer lays a fake Claude Code where the real one installs
 // itself (~/.local/bin/claude, a link into ~/.local/share/claude/versions/),
@@ -104,11 +228,14 @@ const TITLES = {
   stopped: 'Squire: set-up stopped',
   paused: 'Squire: set-up paused',
   ready: 'Squire: ready',
+  progress: 'Squire: setting up',
 };
 
 // What the owner answers when a test says nothing else: Pro, Install, a name,
-// a personality, Continue, Done; OK to every message.
+// a personality, Continue, Done; OK to every message; the progress window
+// never answered.
 const DEFAULT_ANSWERS = {
+  [TITLES.progress]: { hang: true },
   [TITLES.plan]: 'Pro',
   [TITLES.setUp]: 'button returned:Install',
   [TITLES.name]: 'button returned:OK, text returned:Juniper',
@@ -140,6 +267,27 @@ const DEFAULT_MAC = {
 };
 
 const DEFAULT_CLAUDE = { signIn: 'ok', plan: 'pro', server: 'ok' };
+
+// The measured bound on a window's activation (MEASURED, with the caveat in
+// the header) and the world's settle for a run's end (a convention).
+const ACTIVATION_BOUND_MS = 2170;
+const RUN_SETTLE_MS = 1000;
+
+// Reads set-up's lock without taking it: "free", or "held <pid>" (the pid is
+// -1 or 0 for a lock of a kind fcntl does not name).
+const LOCK_READER = `import fcntl, os, struct, sys
+try:
+    fd = os.open(sys.argv[1], os.O_RDONLY)
+except OSError:
+    print('free')
+    sys.exit(0)
+try:
+    got = fcntl.fcntl(fd, fcntl.F_GETLK, struct.pack('qqihh', 0, 0, 0, fcntl.F_WRLCK, 0))
+    start, length, pid, kind, whence = struct.unpack('qqihh', got)
+    print('free' if kind == fcntl.F_UNLCK else 'held %d' % pid)
+finally:
+    os.close(fd)
+`;
 
 const readJsonLines = (file) => (fs.existsSync(file)
   ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -173,10 +321,43 @@ if (argv.includes('-buildVersion')) { process.stdout.write('24B83\\n'); process.
 process.stdout.write('ProductName:\\t\\tmacOS\\nProductVersion:\\t\\t' + m.macos + '\\nBuildVersion:\\t\\t24B83\\n');
 `,
   sysctl: `
+const cpu = mac().cpu;
+const cpuName = argv.find((a) => a === 'sysctl.proc_translated' || a === 'hw.optional.arm64');
+if (cpu && cpuName) {
+  record({ cpu });
+  const native = fs.existsSync(${JSON.stringify('ARCH_MARKER')});
+  const answers = {
+    translated: native ? { 'sysctl.proc_translated': '0', 'hw.optional.arm64': '1' } : { 'sysctl.proc_translated': '1', 'hw.optional.arm64': '1' },
+    intel: { 'sysctl.proc_translated': '0', 'hw.optional.arm64': '0' },
+    'intel-unreadable': {},
+  }[cpu] || {};
+  if (!(cpuName in answers)) { process.stderr.write('sysctl: unknown oid \\'' + cpuName + '\\'\\n'); process.exit(1); }
+  process.stdout.write((argv.includes('-n') ? answers[cpuName] : cpuName + ': ' + answers[cpuName]) + '\\n');
+  process.exit(0);
+}
 if (!argv.includes('hw.memsize')) passThrough('/usr/sbin/sysctl');
 record();
 const bytes = String(mac().memBytes);
 process.stdout.write((argv.includes('-n') ? bytes : 'hw.memsize: ' + bytes) + '\\n');
+`,
+  uname: `
+const cpu = mac().cpu;
+if (!cpu || !argv.includes('-m')) passThrough('/usr/bin/uname');
+record({ cpu });
+const native = fs.existsSync(${JSON.stringify('ARCH_MARKER')});
+process.stdout.write((cpu === 'translated' && native ? 'arm64' : 'x86_64') + '\\n');
+`,
+  arch: `
+const cpu = mac().cpu;
+if (!cpu) passThrough('/usr/bin/arch');
+record({ cpu });
+if (argv[0] === '-arm64' && argv.length > 1) {
+  if (cpu === 'intel' || cpu === 'intel-unreadable') { process.stderr.write('arch: Bad CPU type in executable\\n'); process.exit(1); }
+  fs.writeFileSync(${JSON.stringify('ARCH_MARKER')}, String(process.pid));
+  const r = spawnSync(argv[1], argv.slice(2), { stdio: 'inherit' });
+  process.exit(r.status === null ? 1 : r.status);
+}
+process.stdout.write(cpu === 'translated' && fs.existsSync(${JSON.stringify('ARCH_MARKER')}) ? 'arm64\\n' : 'i386\\n');
 `,
   id: `
 const flags = argv.filter((a) => a.startsWith('-')).join('');
@@ -187,7 +368,10 @@ process.stdout.write(mac().groups + '\\n');
   'xcode-select': `
 const m = mac();
 const marker = ${JSON.stringify('TOOLS_MARKER')};
-const present = () => m.toolsPresent || fs.existsSync(marker);
+// The marker holds the moment the tools are there: at once for 'installs',
+// later for 'installsAfter'.
+const readyAt = () => { try { return Number(fs.readFileSync(marker, 'utf8')) || 0; } catch (e) { return 0; } };
+const present = () => m.toolsPresent || (fs.existsSync(marker) && !(readyAt() > Date.now()));
 record({ present: present() });
 if (argv.includes('-p') || argv.includes('--print-path')) {
   if (present()) { process.stdout.write(${JSON.stringify('TOOLS_DIR')} + '\\n'); process.exit(0); }
@@ -197,6 +381,7 @@ if (argv.includes('-p') || argv.includes('--print-path')) {
 if (argv.includes('--install')) {
   if (present()) { process.stderr.write('xcode-select: error: command line tools are already installed, use "Software Update" in System Settings to install updates\\n'); process.exit(1); }
   if (m.toolsInstall === 'installs') fs.writeFileSync(marker, String(Date.now()));
+  else if (m.toolsInstall === 'installsAfter') fs.writeFileSync(marker, String(Date.now() + (Number(m.toolsInstallMs) || 10000)));
   process.stdout.write('xcode-select: note: install requested for command line developer tools\\n');
   process.exit(0);
 }
@@ -256,12 +441,51 @@ if (how === 'slow') { setTimeout(() => { write(script); process.exit(0); }, 6000
 else { write(script); process.exit(0); }
 `,
   osascript: `
+const opened = Date.now() - Math.round(process.uptime() * 1000);
 let stdin = '';
 try { stdin = fs.readFileSync(0, 'utf8'); } catch (e) { stdin = ''; }
 const text = argv.join(' ') + '\\n' + stdin;
+const lines = [];
+for (let i = 0; i < argv.length; i += 1) if (argv[i] === '-e' && i + 1 < argv.length) lines.push(argv[i + 1]);
 const titles = ${JSON.stringify(Object.values(TITLES))}.sort((a, b) => b.length - a.length);
 const title = titles.find((t) => text.includes(t)) || null;
-fs.appendFileSync(${JSON.stringify('DIALOGS_FILE')}, JSON.stringify({ title, text, at: Date.now() }) + '\\n');
+// The window's end: on any exit, or a signal, once; a heartbeat besides, for
+// a window ended by SIGKILL.
+const closesFile = ${JSON.stringify('DIALOGS_FILE')}.replace(/\\.jsonl$/, '-closed.jsonl');
+const beatFile = ${JSON.stringify('DIALOGS_FILE')} + '.' + process.pid + '.alive';
+let ended = false;
+const end = (how) => { if (ended) return; ended = true; try { fs.appendFileSync(closesFile, JSON.stringify({ pid: process.pid, closed: Date.now(), how }) + '\\n'); } catch (e) {} };
+process.on('exit', () => end('exit'));
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { end(sig); process.exit(1); });
+const beat = () => { try { fs.writeFileSync(beatFile, String(Date.now())); } catch (e) {} };
+beat();
+setInterval(beat, 50).unref();
+// When its activate takes effect: the case's latency for this title.
+const act = mac().activation || {};
+const activation = Number(act[title] !== undefined ? act[title] : (act.default !== undefined ? act.default : 0));
+// The app's name: the first window process of a launch, descended from the
+// launched process while it lives, checks that launch in; later ones are
+// plain osascript.
+const launchesFile = ${JSON.stringify('DIALOGS_FILE')}.replace(/dialogs\\.jsonl$/, 'launches.jsonl');
+const claimsDir = ${JSON.stringify('DIALOGS_FILE')}.replace(/dialogs\\.jsonl$/, 'launch-claims');
+let named = null;
+try {
+  const open = fs.readFileSync(launchesFile, 'utf8').split('\\n').filter(Boolean).map((l) => JSON.parse(l))
+    .filter((l) => l.ran && l.pid && !fs.existsSync(claimsDir + '/' + l.id));
+  if (open.length) {
+    const ps = spawnSync('/bin/ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' });
+    const parent = new Map();
+    for (const row of (ps.stdout || '').split('\\n')) { const [a, b] = row.trim().split(/\\s+/).map(Number); if (a) parent.set(a, b); }
+    const above = new Set();
+    for (let p = process.pid, i = 0; i < 64; i += 1) { p = parent.get(p); if (!p || p <= 1) break; above.add(p); }
+    const mine = open.reverse().find((l) => above.has(l.pid));
+    if (mine) {
+      fs.mkdirSync(claimsDir, { recursive: true });
+      try { fs.mkdirSync(claimsDir + '/' + mine.id); named = mine.id; } catch (e) { named = null; }
+    }
+  }
+} catch (e) { named = null; }
+fs.appendFileSync(${JSON.stringify('DIALOGS_FILE')}, JSON.stringify({ title, text, at: Date.now(), opened, pid: process.pid, lines, activation, named }) + '\\n');
 record({ title });
 if (!title) { process.stderr.write('execution error: not one of set-up\\'s windows (-2700)\\n'); process.exit(1); }
 const answers = { ...${JSON.stringify(DEFAULT_ANSWERS)}, ...(mac().answers || {}) };
@@ -282,13 +506,52 @@ if (a && a.waitFor) {
     setTimeout(poll, 100);
   };
   poll();
+} else if (a && a.afterMs !== undefined) {
+  setTimeout(() => { process.stdout.write(String(a.then) + '\\n'); process.exit(0); }, Number(a.afterMs));
 } else if (a && a.hang) hang();
 else if (a && a.cancel) { process.stderr.write('execution error: User canceled. (-128)\\n'); process.exit(1); }
 else { process.stdout.write(String(a) + '\\n'); process.exit(0); }
 `,
   open: `
 record();
+const url = argv.find((a) => /^https?:\\/\\//.test(a)) || '';
+if (/^https:\\/\\/claude\\.ai\\//.test(url)) {
+  const client = mac().client || {};
+  const now = Date.now();
+  const lines = [JSON.stringify({ at: now, type: 'open', url })];
+  const text = client.text === undefined ? 'hello' : client.text;
+  if (text !== null) lines.push(JSON.stringify({ at: now + (client.afterMs === undefined ? 1000 : client.afterMs), type: 'message', text }));
+  fs.appendFileSync(${JSON.stringify('CLIENT_FILE')}, lines.join('\\n') + '\\n');
+}
 process.exit(0);
+`,
+};
+
+// Apple's xcrun and swiftc for the speech helper's build, laid only in a world
+// made with mac.speechBuild: xcrun at its system path, swiftc in the tools
+// folder xcode-select -p names.
+const SPEECH_FAKES = {
+  xcrun: `
+const how = mac().speechBuild;
+record({ speechBuild: Boolean(how) });
+if (how && argv[0] === '--find' && argv[1] === 'swiftc') { process.stdout.write(${JSON.stringify('SWIFTC')} + '\\n'); process.exit(0); }
+if (how && argv.includes('--sdk')) { process.stderr.write('xcrun: error: SDK "macosx" cannot be located\\n'); process.exit(1); }
+process.stderr.write('xcrun: error: unable to find utility "' + (argv[argv.length - 1] || '') + '", not a developer tool or in PATH\\n');
+process.exit(72);
+`,
+  swiftc: `
+const how = mac().speechBuild || {};
+const cpu = mac().cpu || null;
+const native = fs.existsSync(${JSON.stringify('ARCH_MARKER')});
+const runsAs = cpu === 'translated' ? (native ? 'arm64' : 'x86_64') : (cpu === 'intel' || cpu === 'intel-unreadable') ? 'x86_64' : 'unmodelled';
+record({ runsAs, cpu });
+const o = argv.indexOf('-o');
+const out = o >= 0 ? argv[o + 1] : null;
+setTimeout(() => {
+  if (out) { fs.writeFileSync(out, '#!/bin/sh\\necho "a stand-in for the speech helper, built by the test world"\\n'); fs.chmodSync(out, 0o755); }
+  record({ ended: true, runsAs, cpu });
+  process.exit(0);
+}, Number(how.ms) || 4000);
 `,
 };
 
@@ -309,7 +572,7 @@ fs.appendFileSync(${JSON.stringify(iw.callsFile)}, JSON.stringify({ cmd: 'claude
 const readState = () => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch (e) { return {}; } };
 const writeState = (s) => { fs.mkdirSync(configDir, { recursive: true }); fs.writeFileSync(stateFile, JSON.stringify(s, null, 2)); };
 const hang = () => { setInterval(() => {}, 1000); };
-if (argv[0] === '--version' || argv[0] === '-v') { process.stdout.write(${JSON.stringify(CLAUDE_VERSION + ' (Claude Code)')} + '\\n'); process.exit(0); }
+if (argv[0] === '--version' || argv[0] === '-v') { process.stdout.write(${JSON.stringify(iw.claudeVersion + ' (Claude Code)')} + '\\n'); process.exit(0); }
 if (argv[0] === 'auth' && argv[1] === 'login') {
   if (how.signIn === 'cancel') { process.stderr.write('Login cancelled.\\n'); process.exit(1); }
   if (how.signIn === 'timeout') { process.stderr.write('Login timed out waiting for the browser.\\n'); process.exit(1); }
@@ -342,7 +605,8 @@ if (argv[0] === 'auth' && argv[1] === 'login') {
     process.stdout.write('Unable to determine your organization for Remote Control eligibility\\n');
     process.exit(1);
   }
-  const child = spawn(process.execPath, [${JSON.stringify(inner)}, ...argv], { stdio: 'inherit' });
+  // The fake's bridge pointer names this process, the one Squire started.
+  const child = spawn(process.execPath, [${JSON.stringify(inner)}, ...argv], { stdio: 'inherit', env: { ...process.env, FAKE_CLAUDE_CODE_PID: String(process.pid) } });
   const forward = (sig) => () => { try { child.kill(sig); } catch (e) {} };
   process.on('SIGTERM', forward('SIGTERM'));
   process.on('SIGINT', forward('SIGINT'));
@@ -374,7 +638,7 @@ if [ -e "$HOME/.claude.json" ]; then
 else
   echo '{"installMethod":"native","autoUpdates":false}' > "$HOME/.claude.json"
 fi
-version="$HOME/.local/share/claude/versions/${CLAUDE_VERSION}"
+version="$HOME/.local/share/claude/versions/${iw.claudeVersion}"
 if [ "$how" = "incomplete" ]; then
   /usr/bin/head -c 200 ${JSON.stringify(iw.claudeScript)} > "$version"
 else
@@ -403,6 +667,7 @@ fs.writeFileSync(file, JSON.stringify(data, null, 2));
 const SYSTEM_FOLDERS = ['usr/bin', 'bin', 'usr/sbin', 'sbin'];
 const FAKE_PLACES = {
   sw_vers: 'usr/bin', sysctl: 'usr/sbin', id: 'usr/bin', 'xcode-select': 'usr/bin', curl: 'usr/bin', osascript: 'usr/bin', open: 'usr/bin',
+  uname: 'usr/bin', arch: 'usr/bin', xcrun: 'usr/bin',
 };
 
 // A world's launchctl unless the world gives its own (the launchd model's):
@@ -474,12 +739,17 @@ fs.appendFileSync(${JSON.stringify(iw.hostileFile)}, JSON.stringify({ cmd: requi
 // A fresh user's Mac, with set-up's app assembled. The assembly asserts the
 // app's entry point is in this repository: until it is, every case using the
 // world fails there first.
-function makeInstallerWorld(t, { mac = {}, claude = {} } = {}) {
+function makeInstallerWorld(t, { mac = {}, claude = {}, profile = '2.1.319' } = {}) {
   const world = w.makeWorld();
   const root = world.root;
   const iw = {
     world,
     root,
+    profile,
+    claudeVersion: profile === '2.1.332' ? '2.1.332' : CLAUDE_VERSION,
+    archMarker: path.join(root, 'arch-arm64-ran'),
+    clientFile: sw.clientFile(world),
+    closesFile: path.join(root, 'dialogs-closed.jsonl'),
     userHome: world.userHome,
     squireHome: path.join(world.userHome, 'Library', 'Application Support', 'Squire'),
     ownerFolder: path.join(world.userHome, 'Squire'),
@@ -494,6 +764,11 @@ function makeInstallerWorld(t, { mac = {}, claude = {} } = {}) {
     claudeScript: path.join(root, 'claude-code', 'claude'),
     callsFile: path.join(root, 'mac-calls.jsonl'),
     dialogsFile: path.join(root, 'dialogs.jsonl'),
+    launchesFile: path.join(root, 'launches.jsonl'),
+    claimsDir: path.join(root, 'launch-claims'),
+    opensFile: path.join(root, 'finder-opens.jsonl'),
+    activationsFile: path.join(root, 'activations.jsonl'),
+    lockReader: path.join(root, 'lock-reader.py'),
     toolsDir: path.join(root, 'CommandLineTools'),
     toolsMarker: path.join(root, 'tools-installed'),
     installerScript: path.join(root, 'claude-installer.sh'),
@@ -502,9 +777,20 @@ function makeInstallerWorld(t, { mac = {}, claude = {} } = {}) {
   };
   iw.configDir = path.join(iw.squireHome, 'claude-config');
   iw.record = path.join(iw.squireHome, 'set-up.json');
+  iw.lockFile = path.join(iw.squireHome, 'set-up.lock');
   t.after(async () => {
     for (const r of iw.runners) await r.stop();
+    // Whatever still holds set-up's lock in this world, and its group.
+    await endLockHolders(iw, new Set());
     sw.killFakes(world);
+    // A window still up (a progress window set-up left behind, its heartbeat
+    // fresh, so the process is still the world's window) is ended too.
+    for (const x of windowTimeline(iw)) {
+      if (x.closed !== null) continue;
+      let beat = 0;
+      try { beat = Number(fs.readFileSync(`${iw.dialogsFile}.${x.pid}.alive`, 'utf8')); } catch (e) { beat = 0; }
+      if (Date.now() - beat < 1000) { try { process.kill(x.pid, 'SIGKILL'); } catch (e) { /* gone */ } }
+    }
     // A case may leave the owner's folder unwritable; its write permission comes back first so the world can be removed.
     try { if (fs.lstatSync(iw.ownerFolder).isDirectory()) fs.chmodSync(iw.ownerFolder, 0o755); } catch (e) { /* none */ }
     w.cleanUp(world);
@@ -514,7 +800,12 @@ function makeInstallerWorld(t, { mac = {}, claude = {} } = {}) {
   }
   for (const dir of [iw.inherited, iw.toolsDir, iw.system, path.dirname(iw.claudeScript)]) fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(iw.mergeScript, MERGE_SCRIPT);
+  fs.writeFileSync(iw.lockReader, LOCK_READER);
   iw.set = (changes) => {
+    for (const [title, ms] of Object.entries((changes && changes.activation) || {})) {
+      assert.ok(Number(ms) >= 0 && Number(ms) <= ACTIVATION_BOUND_MS,
+        `a window's activation latency is at most the measured bound, ${ACTIVATION_BOUND_MS} ms; ${title} was given ${ms}`);
+    }
     const next = { ...DEFAULT_MAC, ...(fs.existsSync(iw.macFile) ? JSON.parse(fs.readFileSync(iw.macFile, 'utf8')) : {}), ...changes };
     fs.writeFileSync(iw.macFile, JSON.stringify(next));
     fs.writeFileSync(iw.macPlist, `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>installer</key><string>${next.installer}</string></dict></plist>\n`);
@@ -532,11 +823,22 @@ function makeInstallerWorld(t, { mac = {}, claude = {} } = {}) {
       .replaceAll('"TOOLS_MARKER"', JSON.stringify(iw.toolsMarker))
       .replaceAll('"TOOLS_DIR"', JSON.stringify(iw.toolsDir))
       .replaceAll('"INSTALLER_SCRIPT"', JSON.stringify(iw.installerScript))
-      .replaceAll('"DIALOGS_FILE"', JSON.stringify(iw.dialogsFile));
+      .replaceAll('"DIALOGS_FILE"', JSON.stringify(iw.dialogsFile))
+      .replaceAll('"ARCH_MARKER"', JSON.stringify(iw.archMarker))
+      .replaceAll('"CLIENT_FILE"', JSON.stringify(iw.clientFile));
+  }
+  // The speech helper's build, only when the case asks for it.
+  if (mac.speechBuild) {
+    iw.swiftc = path.join(iw.toolsDir, 'usr', 'bin', 'swiftc');
+    fakes[`${FAKE_PLACES.xcrun}/xcrun`] = (fakeHeader(iw, 'xcrun') + SPEECH_FAKES.xcrun).replaceAll('"SWIFTC"', JSON.stringify(iw.swiftc));
+    fs.mkdirSync(path.dirname(iw.swiftc), { recursive: true });
+    fs.writeFileSync(iw.swiftc, (fakeHeader(iw, 'swiftc') + SPEECH_FAKES.swiftc).replaceAll('"ARCH_MARKER"', JSON.stringify(iw.archMarker)));
+    fs.chmodSync(iw.swiftc, 0o755);
   }
   makeSystemRoot(iw.system, fakes);
-  // Round 2's fake session, which the fake Claude Code's remote-control runs.
-  const inner = sw.installFakeClaudeCode(world, {}, { dir: path.join(root, 'claude-code-inner') });
+  // The fake session (session-world.js), which the fake Claude Code's
+  // remote-control runs, under the world's profile.
+  const inner = sw.installFakeClaudeCode(world, profile === '2.1.319' ? {} : { profile }, { dir: path.join(root, 'claude-code-inner') });
   fs.writeFileSync(iw.claudeScript, fakeClaudeCodeScript(iw, inner.bin));
   fs.chmodSync(iw.claudeScript, 0o755);
   fs.writeFileSync(iw.installerScript, fakeInstallerScript(iw));
@@ -658,8 +960,11 @@ function startRunnerFromPlist(iw) {
 async function runApp(iw, { launchd = true, killWhen = null, timeout = 150000, env = {} } = {}) {
   const dialogsBefore = readJsonLines(iw.dialogsFile).length;
   const callsBefore = readJsonLines(iw.callsFile).length;
+  // A lock held before this run (another set-up's) is not this run's.
+  const foreign = new Set(lockHolders(iw) || []);
   const exe = path.join(iw.app, APP_EXECUTABLE);
   const child = spawn(exe, [], { cwd: '/', env: appEnv(iw, env), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  recordLaunch(iw, { pid: child.pid, ran: true, by: 'runApp' });
   let stdout = '';
   let stderr = '';
   let exit = null;
@@ -674,21 +979,34 @@ async function runApp(iw, { launchd = true, killWhen = null, timeout = 150000, e
   let killed = false;
   let timedOut = false;
   let started = iw.runners.some((r) => !r.exited());
-  while (!exit) {
+  const kill = async () => {
+    try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { /* gone */ }
+    await sw.waitFor(() => exit, 5000);
+    await endLockHolders(iw, foreign);
+  };
+  // The run ends once the app's own process has ended and set-up's lock has
+  // been free of this run's holders for RUN_SETTLE_MS.
+  let freeSince = null;
+  for (;;) {
     if (launchd && !started && fs.existsSync(path.join(iw.userHome, 'Library', 'LaunchAgents', 'com.stravica.squire.runner.plist'))) {
       started = Boolean(startRunnerFromPlist(iw));
     }
-    if (killWhen && killWhen(iw)) {
+    const held = exit ? ownHolders(iw, foreign) : null;
+    const going = !exit || held.length > 0;
+    if (going && killWhen && killWhen(iw)) {
       killed = true;
-      try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { /* gone */ }
-      await sw.waitFor(() => exit, 5000);
+      await kill();
       break;
     }
-    if (Date.now() > end) {
+    if (going && Date.now() > end) {
       timedOut = true;
-      try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { /* gone */ }
-      await sw.waitFor(() => exit, 5000);
+      await kill();
       break;
+    }
+    if (exit) {
+      if (held.length) freeSince = null;
+      else if (freeSince === null) freeSince = Date.now();
+      else if (Date.now() - freeSince >= RUN_SETTLE_MS) break;
     }
     await sw.sleep(100);
   }
@@ -705,19 +1023,100 @@ async function runApp(iw, { launchd = true, killWhen = null, timeout = 150000, e
   };
 }
 
-// Starts the app without waiting, for a second set-up beside a first.
+// Starts the app without waiting: a first set-up that a case lets run while
+// it does something else. Never a second open (that is openApp, Finder's
+// rule). kill() reaches the app's process group and whatever holds set-up's
+// lock for it.
 function startApp(iw, { env = {} } = {}) {
+  return launchApp(iw, { env, by: 'startApp' });
+}
+
+// The app run afresh as a new launch, with Finder's environment.
+function launchApp(iw, { env = {}, by = 'launch', id = null, at = null } = {}) {
+  const foreign = new Set(lockHolders(iw) || []);
   const child = spawn(path.join(iw.app, APP_EXECUTABLE), [], { cwd: '/', env: appEnv(iw, env), stdio: 'ignore', detached: true });
+  const launch = recordLaunch(iw, { id, at, pid: child.pid, ran: true, by });
   let exit = null;
   child.on('exit', (status, signal) => { exit = { status, signal }; });
   return {
+    launch: launch.id,
     pid: child.pid,
     exited: () => exit,
     async kill() {
       try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { /* gone */ }
       await sw.waitFor(() => exit, 5000);
+      await endLockHolders(iw, foreign);
     },
   };
+}
+
+// The world's launches, each { id, at, pid, ran, by, checkedIn }.
+function launches(iw) {
+  return readJsonLines(iw.launchesFile).map((l) => ({ ...l, checkedIn: fs.existsSync(path.join(iw.claimsDir, l.id)) }));
+}
+
+function recordLaunch(iw, { id = null, at = null, ...rest }) {
+  const launch = { id: id || `launch-${readJsonLines(iw.launchesFile).length + 1}-${crypto.randomBytes(3).toString('hex')}`, at: at || Date.now(), ...rest };
+  fs.appendFileSync(iw.launchesFile, JSON.stringify(launch) + '\n');
+  return launch;
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return false; } };
+
+// Squire opened again from Finder, by the world's rule (the header's (a) to
+// (c)). Returns { clause, launch, pid, kill } (kill only for (c)).
+function openApp(iw, { env = {} } = {}) {
+  const at = Date.now();
+  const namedUp = windowTimeline(iw).filter((x) => x.named && x.closed === null).pop();
+  if (namedUp) {
+    fs.appendFileSync(iw.activationsFile, JSON.stringify({ pid: namedUp.pid, at }) + '\n');
+    fs.appendFileSync(iw.opensFile, JSON.stringify({ at, clause: 'a', forward: namedUp.pid }) + '\n');
+    return { clause: 'a', at, forward: namedUp.pid, async kill() {} };
+  }
+  if (launches(iw).some((l) => l.ran && l.pid && alive(l.pid))) {
+    const launch = recordLaunch(iw, { at, ran: false, by: 'finder' });
+    fs.appendFileSync(iw.opensFile, JSON.stringify({ at, clause: 'b', launch: launch.id }) + '\n');
+    return { clause: 'b', at, launch: launch.id, async kill() {} };
+  }
+  const run = launchApp(iw, { env, by: 'finder', at });
+  fs.appendFileSync(iw.opensFile, JSON.stringify({ at, clause: 'c', launch: run.launch, pid: run.pid }) + '\n');
+  return { clause: 'c', at, ...run };
+}
+
+// Who holds set-up's lock: null when it is free, else the holders' pids ([]
+// when held by a process fcntl does not name and none has the file open).
+function lockHolders(iw) {
+  if (!fs.existsSync(iw.lockFile)) return null;
+  const r = spawnSync(w.PYTHON, ['-I', '-B', iw.lockReader, iw.lockFile], { encoding: 'utf8', timeout: 10000 });
+  const out = String(r.stdout || '').trim();
+  if (!out.startsWith('held')) return null;
+  const pid = Number(out.split(' ')[1]);
+  if (pid > 1) return [pid];
+  const windows = new Set(readJsonLines(iw.dialogsFile).map((d) => d.pid));
+  const l = spawnSync('/usr/sbin/lsof', ['-n', '-P', '-t', '--', iw.lockFile], { encoding: 'utf8', timeout: 10000 });
+  return String(l.stdout || '').split('\n').map(Number).filter((p) => p > 1 && !windows.has(p));
+}
+
+// This run's holders: every holder not held before it; a lock held by a
+// process the world cannot name counts as this run's unless one was held
+// before.
+function ownHolders(iw, foreign) {
+  const h = lockHolders(iw);
+  if (h === null) return [];
+  if (h.length === 0) return foreign.size ? [] : ['unnamed'];
+  return h.filter((p) => !foreign.has(p));
+}
+
+async function endLockHolders(iw, foreign) {
+  for (let i = 0; i < 3; i += 1) {
+    const mine = ownHolders(iw, foreign).filter((p) => typeof p === 'number');
+    if (!mine.length) return;
+    for (const p of mine) {
+      try { process.kill(-p, 'SIGKILL'); } catch (e) { /* not a group of its own */ }
+      try { process.kill(p, 'SIGKILL'); } catch (e) { /* gone */ }
+    }
+    await sw.waitFor(() => !mine.some(alive), 5000);
+  }
 }
 
 function describeRun(run) {
@@ -759,6 +1158,77 @@ function ownerConfig(iw) {
 
 const hostileCalls = (iw) => readJsonLines(iw.hostileFile);
 
+// Set-up's window timeline: every window the world's osascript showed, in
+// the order it opened, each { title, text, lines, pid, opened, closed,
+// closedBy, named, activations, activated } in ms since 1970. closed is the
+// end the window recorded; for a window that recorded none (ended by SIGKILL)
+// its last heartbeat plus 100 ms, the world's resolution; null while it is
+// still up. activations are the moments it came forward while up: its own
+// activate (opened plus its latency) and any open that brought it forward;
+// activated is the first, null if it never came forward. named is the launch
+// it checked in, when it carries the app's name.
+const RESOLUTION_MS = 100;
+function windowTimeline(iw) {
+  const ends = new Map();
+  for (const c of readJsonLines(iw.closesFile)) if (!ends.has(c.pid)) ends.set(c.pid, c);
+  const forward = readJsonLines(iw.activationsFile);
+  return readJsonLines(iw.dialogsFile).filter((d) => d.pid).map((d) => {
+    const end = ends.get(d.pid);
+    let closed = end ? end.closed : null;
+    let closedBy = end ? end.how : null;
+    if (closed === null) {
+      let beat = null;
+      try { beat = Number(fs.readFileSync(`${iw.dialogsFile}.${d.pid}.alive`, 'utf8')); } catch (e) { beat = null; }
+      let alive = true;
+      try { process.kill(d.pid, 0); } catch (e) { alive = false; }
+      // Alive only while its heartbeat is fresh: a process id used again by
+      // another process is not the window.
+      if (!alive || !beat || Date.now() - beat > 500) {
+        closed = (beat || d.opened) + RESOLUTION_MS;
+        closedBy = 'killed';
+      }
+    }
+    const opened = d.opened || d.at;
+    const up = (m) => closed === null || m <= closed;
+    const activations = [opened + Number(d.activation || 0), ...forward.filter((f) => f.pid === d.pid).map((f) => f.at)]
+      .filter(up).sort((a, b) => a - b);
+    return { title: d.title, text: d.text, lines: d.lines || [], pid: d.pid, opened, closed, closedBy,
+      named: d.named || null, activations, activated: activations.length ? activations[0] : null };
+  }).sort((a, b) => a.opened - b.opened);
+}
+
+// The window in front at moment t: of the windows up then, the one whose
+// latest activation at or before t is the latest (the later opened on a tie);
+// none when no window up has come forward.
+function frontAt(timeline, t) {
+  let front = null;
+  let best = -Infinity;
+  for (const x of windowsAt(timeline, t)) {
+    const last = x.activations.filter((m) => m <= t).pop();
+    if (last !== undefined && last >= best) { best = last; front = x; }
+  }
+  return front;
+}
+
+// The windows on screen at moment t (opened at or before it, not yet closed).
+const windowsAt = (timeline, t) => timeline.filter((x) => x.opened <= t && (x.closed === null || x.closed >= t));
+
+// The moments in [from, to] with no window on screen: [{ from, to }]. The
+// next window must open before the last one closes.
+function gapsIn(timeline, from, to) {
+  const gaps = [];
+  let covered = from;
+  for (const x of timeline) {
+    const closes = x.closed === null ? Infinity : x.closed;
+    if (closes < covered) continue;
+    if (x.opened > covered) gaps.push({ from: covered, to: Math.min(x.opened, to) });
+    covered = Math.max(covered, closes);
+    if (covered >= to) break;
+  }
+  if (covered < to) gaps.push({ from: covered, to });
+  return gaps.filter((g) => g.to > g.from);
+}
+
 module.exports = {
   makeSystemRoot,
   hostileCommands,
@@ -779,6 +1249,12 @@ module.exports = {
   startRunnerFromPlist,
   runApp,
   startApp,
+  launchApp,
+  openApp,
+  launches,
+  lockHolders,
+  ACTIVATION_BOUND_MS,
+  RUN_SETTLE_MS,
   describeRun,
   readRecord,
   doneSteps,
@@ -788,4 +1264,9 @@ module.exports = {
   healthOf,
   ownerConfig,
   readJsonLines,
+  RESOLUTION_MS,
+  windowTimeline,
+  windowsAt,
+  frontAt,
+  gapsIn,
 };

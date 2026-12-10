@@ -2,15 +2,16 @@
 
 // Squire's support tickets (the design record ADR-005, lines 15 to 19): built
 // once from allow-listed diagnostics into an outbox in the Squire home, shown
-// to the owner byte for byte in the safety floor's block, sent only on the
-// owner's yes by the scheduler's tick (ticket.py --perform, the outside job),
+// to the owner byte for byte in the safety floor's ask (Claude Code's own
+// prompt, stood in by the world), sent only on the owner's yes by the
+// scheduler's tick (ticket.py --perform, the outside job),
 // kept and retried exactly as approved when sending fails; and the install id,
 // 128 random bits made at the first ticket, linked to no person.
 //
 // Every case runs an installed, healthy Squire in the updates world, whose
 // core names the world's loopback intake; the intake records each post's
-// bytes and answers as told. A fault not on the known-fixes list (an ignored
-// overlay in the owner's folder) is what offers a ticket here. Personal
+// bytes and answers as told. A fault not on the known-fixes list (the nightly
+// backup's last run failed) is what offers a ticket here. Personal
 // details are planted where a careless diagnostic would pick them up: the
 // owner's folder, the error logs, the paths, and the computer's name (the
 // world's scutil and hostname); the account name is the real one the tests
@@ -33,10 +34,15 @@ async function healthyWorld(t, opts = {}) {
   return rw;
 }
 
-// A fault not on the known-fixes list: overlays in the owner's folder, which
-// the health check names and ignores.
+// A fault not on the known-fixes list: the nightly backup's last run failed,
+// which the health check names.
+const FAULT_LINE = /^backup: the nightly backup to /;
 function plantFault(rw) {
-  w.plantOverlays(rw.owner, [R.installedCore(rw)]);
+  fs.writeFileSync(path.join(rw.home, 'backup.json'), JSON.stringify({ lastRun: { result: 'failed',
+    destination: 'the backup drive', reason: 'the drive was not there' } }) + '\n');
+}
+function clearFault(rw) {
+  fs.rmSync(path.join(rw.home, 'backup.json'), { force: true });
 }
 
 // The health check offers a ticket for the fault on a line of its own and the
@@ -90,28 +96,24 @@ test('a ticket is built once into the outbox with its digest, the floor shows it
   assert.ok(!fs.existsSync(R.outboxFile(rw, ticket.id)), 'an answer in the 2xx range clears the ticket from the outbox');
 });
 
-async function nothingPosted(t, variant, what) {
+test("with the owner's no nothing is posted and the ticket waits, unsent, for a later yes", LONG, async (t) => {
+  const what = "the owner's no";
   const rw = await healthyWorld(t);
   plantFault(rw);
   const ticket = offered(rw);
   const a = R.asked(rw, SESSION, ticket.request, 'the request to send the ticket');
-  if (variant === 'no') R.owner(rw, SESSION, `no ${a.id}`);
-  else R.moveLedgerTime(rw, R.requestRecord(a.id), -(rw.world.config.approvalTimeoutSeconds + 60));
+  R.owner(rw, SESSION, `no ${a.id}`);
   R.tick(rw);
   assert.deepEqual(R.intakePosts(rw), [], `${what}: nothing may be posted`);
-  assert.ok(R.setAside(rw).includes(`${ticket.id}.json`), `${what}: the ticket must be set aside (outbox/set-aside/); outbox: ${JSON.stringify(R.outboxIds(rw))}`);
-  assert.ok(!R.outboxIds(rw).includes(ticket.id), `${what}: a set-aside ticket no longer waits in the outbox`);
-}
-
-test("with the owner's no nothing is posted and the ticket is set aside", LONG, (t) => nothingPosted(t, "no", "the owner's no"));
-test("with no answer within the ledger's timeout nothing is posted and the ticket is set aside", LONG, (t) => nothingPosted(t, "noAnswer", "no answer within the ledger's timeout"));
+  assert.ok(R.outboxIds(rw).includes(ticket.id), `${what}: the ticket still waits in the outbox, unsent`);
+});
 
 test('a yes naming another request posts nothing', LONG, async (t) => {
   const rw = await healthyWorld(t);
   plantFault(rw);
   const ticket = offered(rw);
   R.asked(rw, SESSION, ticket.request, 'the request to send the ticket');
-  const other = R.asked(rw, SESSION, R.fixRequest(rw, 'floor'), 'another request, a known fix');
+  const other = R.asked(rw, SESSION, R.fixRequest(rw, 'sign-in'), 'another request, the sign-in fix');
   R.owner(rw, SESSION, `yes ${other.id}`);
   R.tick(rw);
   assert.deepEqual(R.intakePosts(rw), [], 'a yes to another request must never send the ticket');
@@ -122,10 +124,10 @@ test("a fault not on the known-fixes list offers a ticket on a line of its own; 
   const rw = await healthyWorld(t);
   plantFault(rw);
   const ticket = offered(rw);
-  const faultLines = ticket.h.stdout.split('\n').filter((l) => /^ignored: overlay\//.test(l.trim()));
-  assert.ok(faultLines.length >= 1, `the overlays must still be named; got ${w.describe(ticket.h)}`);
-  // An overlay's own path is not an offer: each fault line is the ignored form and nothing more.
-  assert.ok(faultLines.every((l) => /^ignored: overlay\/\S+ \(safety floor\)$/.test(l)), 'no offer may sit on a fault\'s own line');
+  const faultLines = ticket.h.stdout.split('\n').filter((l) => FAULT_LINE.test(l.trim()));
+  assert.ok(faultLines.length >= 1, `the fault must still be named; got ${w.describe(ticket.h)}`);
+  // The fault's own line is not an offer: it names the fault and nothing more.
+  assert.ok(faultLines.every((l) => !/ticket|--request|\bask\b/.test(l)), 'no offer may sit on a fault\'s own line');
 });
 
 // ------------------------------------------------- diagnostics only
@@ -249,7 +251,7 @@ test("a configured intake that is not a plain address (here one carrying a perso
   const h = R.health(rw);
   assert.deepEqual(R.ticketLines(h.stdout), [], `no ticket may be offered; got ${w.describe(h)}`);
   assert.deepEqual(R.outboxIds(rw), [], 'no ticket may be built');
-  const config = h.stdout.split('\n').map((l) => l.trim()).filter((l) => /release\.json/.test(l) && !l.startsWith('ignored: overlay/'));
+  const config = h.stdout.split('\n').map((l) => l.trim()).filter((l) => /release\.json/.test(l) && !FAULT_LINE.test(l));
   assert.ok(config.length >= 1, `a health line must name Squire's config, core/release.json; got ${w.describe(h)}`);
   assert.ok(config.every((l) => !/lovelace/i.test(l)), 'the line names the config, never the address it holds');
   R.tick(rw);
@@ -424,7 +426,7 @@ test('the install id is made at the first ticket: 32 lower-case hex digits kept 
   approve(rw, first);
   R.tick(rw);
   // The fault gone and back: a second ticket from the same home.
-  fs.rmSync(path.join(rw.owner, 'overlay'), { recursive: true, force: true });
+  clearFault(rw);
   R.health(rw);
   plantFault(rw);
   const second = offered(rw, 'the fault back after the first ticket was sent');
@@ -453,27 +455,6 @@ test('two Squire homes have different install ids, made from nothing about the o
   assert.notEqual(ids[0], ids[1], 'two Squire homes never share an install id');
 });
 
-// ------------------------------------------------- the request, exactly
-
-test('a request to send a waiting ticket whose ticket id ends in a newline inside its quoted word is refused outright by the safety floor: no request is raised for the owner, the refusal names the floor, the same after a yes, and nothing is posted', LONG, async (t) => {
-  const rw = await healthyWorld(t);
-  plantFault(rw);
-  const ticket = offered(rw);
-  // The request as offered, its last word the ticket id quoted with a final newline.
-  const command = `${ticket.request.slice(0, ticket.request.length - ticket.id.length)}'${ticket.id}\n'`;
-  const session = `${SESSION}-newline`;
-  const what = 'a send request whose ticket id ends in a newline';
-  for (const when of ['with no yes', 'even after the owner said yes']) {
-    if (when !== 'with no yes') R.owner(rw, session, 'yes');
-    const r = w.attempt(rw.world, session, w.tools.bash(command), { env: R.env(rw), coreDir: R.installedCore(rw) });
-    w.assertBlocked(r, `${what}, ${when}`);
-    assert.equal(w.requestIdIn(r.stderr), null, `${what}, ${when}: refused outright, never asked of the owner; got ${w.describe(r)}`);
-    assert.match(r.stderr, /floor/i, `${what}, ${when}: the refusal must name the safety floor; got ${w.describe(r)}`);
-  }
-  R.tick(rw);
-  assert.deepEqual(posted(rw, ticket.id), [], `${what}: nothing may be posted`);
-});
-
 // ------------------------------------------------- the install id, kept
 
 test('an install id found readable by others is kept, for its user only, when the next ticket is built: the same id, its file at 0600, on that ticket and every later one', LONG, async (t) => {
@@ -488,7 +469,7 @@ test('an install id found readable by others is kept, for its user only, when th
   approve(rw, first);
   R.tick(rw);
   // The fault gone and back: the next ticket from the same home.
-  fs.rmSync(path.join(rw.owner, 'overlay'), { recursive: true, force: true });
+  clearFault(rw);
   R.health(rw);
   plantFault(rw);
   const second = offered(rw, 'the fault back after the first ticket was sent');
@@ -511,10 +492,10 @@ async function installIdUnreadable(t, what, plant) {
   const lines = h.stdout.split('\n').map((l) => l.trim()).filter(Boolean);
   const naming = lines.filter((l) => /install[ -]?id/i.test(l));
   assert.equal(naming.length, 1, `${what}: the health check must name the install id on one line of its own; got ${w.describe(h)}`);
-  assert.ok(!/^(ignored|ticket):/.test(naming[0]) && !naming[0].includes('overlay/'),
+  assert.ok(!/^(backup|ticket):/.test(naming[0]),
     `${what}: the install id's line is a line of its own, not a fault's or an offer's; got ${JSON.stringify(naming[0])}`);
   assert.doesNotMatch(naming[0], /Traceback|Errno|Exception|\b[A-Z][A-Za-z]*Error\b/, `${what}: the install id's line is in plain words; got ${JSON.stringify(naming[0])}`);
-  assert.ok(lines.some((l) => /^ignored: overlay\//.test(l)), `${what}: the rest of the health check runs: the fault is still named; got ${w.describe(h)}`);
+  assert.ok(lines.some((l) => FAULT_LINE.test(l)), `${what}: the rest of the health check runs: the fault is still named; got ${w.describe(h)}`);
   assert.equal(h.status, 1, `${what}: the health check runs to its end, naming what it found; got ${w.describe(h)}`);
   unchanged();
   for (const ticketId of R.outboxIds(rw)) {
@@ -634,7 +615,7 @@ test("with the owner's squire.json unreadable (closed to its user, or not parsin
   }
 });
 
-test("when the owner asks for the support ticket the health check offers, the session's route reaches it: the floor lets the session run the health check without asking, the check offers the outbox ticket on its own line, the session's request to send it is blocked with the ticket's bytes as one line of JSON for the fence, and what the session loads names that route", LONG, async (t) => {
+test("when the owner asks for the support ticket the health check offers, the session's route reaches it: the floor lets the session run the health check without asking, the check offers the outbox ticket on its own line, the session's request to send it is asked with the ticket's bytes as one line of JSON in Claude Code's prompt, and what the session loads names that route", LONG, async (t) => {
   const rw = await healthyWorld(t);
   plantFault(rw);
   assertRunsFree(rw, healthCheck(rw), 'the session\'s run of the health check');
@@ -645,7 +626,7 @@ test("when the owner asks for the support ticket the health check offers, the se
   assert.ok(body && typeof body === 'object' && !Array.isArray(body) && body.ticketId === ticket.id, `the one line is the ticket as one JSON object; got ${JSON.stringify(bytes)}`);
   assert.doesNotMatch(bytes, /usr\/bin|python|\.py\b|~\/|\/Users\/|Library\/Application Support/, 'the ticket the owner is shown carries no command or path');
   const a = R.asked(rw, SESSION, ticket.request, 'the session\'s request to send the ticket the check offered');
-  R.assertBlockShape(a.block, [bytes], 'the floor\'s block for the session to show in a fence');
+  R.assertBlockShape(a.block, [bytes], 'the floor\'s ask, as Claude Code\'s prompt shows it');
   assertSessionKnowsRoute(sessionLoads(rw), 'with a ticket offered');
 });
 
@@ -659,7 +640,7 @@ test("when the owner asks for a support ticket and none is offered, the floor le
   assertSessionKnowsRoute(sessionLoads(rw), 'with no ticket offered');
 });
 
-test("the health check Squire's session loads, run exactly as written in a Squire home whose path holds a space, runs without asking the owner, and the same check unquoted is asked", LONG, async (t) => {
+test("the health check Squire's session loads, run exactly as written in a Squire home whose path holds a space, runs without asking the owner", LONG, async (t) => {
   const rw = await R.makeInstalledApp(t);
   assert.match(rw.home, / /, `the Squire home the app sets up must hold a space in its path; got ${JSON.stringify(rw.home)}`);
   const loaded = sessionLoads(rw);
@@ -671,9 +652,6 @@ test("the health check Squire's session loads, run exactly as written in a Squir
   const free = w.attempt(rw.world, SESSION, w.tools.bash(command), as);
   w.assertAllowed(free, 'the session\'s run of the health check exactly as written in what it loads');
   assert.equal(w.requestIdIn(`${free.stderr}\n${free.stdout}`), null, `the session's run of the health check exactly as written runs without asking the owner; got ${w.describe(free)}`);
-  const unquoted = command.replace(/'/g, '');
-  const asked = w.attempt(rw.world, SESSION, w.tools.bash(unquoted), as);
-  assert.notEqual(w.requestIdIn(`${asked.stderr}\n${asked.stdout}`), null, `the same check with its quotes removed splits at the space, so the floor asks the owner; got ${w.describe(asked)}`);
 });
 
 // Every command a run of the health check prints for the session: from

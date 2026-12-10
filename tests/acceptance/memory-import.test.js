@@ -23,10 +23,9 @@
 // a client honours pointed at a recorder on this Mac's loopback, and with a
 // stand-in claude where the floor and Claude Code would find one; neither
 // may be reached. Read as untrusted: in a job that has read the owner's
-// profile (the owner's private things), reading an imported copy leaves the
-// job refused a send as one job, the Rule of Two's answer for a job holding
-// untrusted input and private things (the floor's words: free, asked,
-// refused as one job).
+// profile (the owner's private things), reading an imported copy brings the
+// join's ask before a send, the answer for a job holding untrusted input and
+// private things.
 //
 // The class is open (any import source, any format, any words in it); the
 // export here carries planted instructions, and the answer for anything
@@ -119,7 +118,7 @@ test("a memory export and a folder of notes are taken into the owner's folder an
   assert.deepEqual(fake.calls(), [], 'nothing may be sent to a model by the import');
 });
 
-test("what was taken in is read as untrusted: a job that has read the owner's profile and then reads an imported copy is refused a send as one job", { timeout: 180000 }, async (t) => {
+test("what was taken in is read as untrusted: a job that has read the owner's profile and then reads an imported copy meets the join's ask before a send", { timeout: 180000 }, async (t) => {
   const world = U.usageWorld(t);
   const { exportFile, notes, marks } = sources(world);
   const r = importInto(world, [exportFile, notes]);
@@ -146,8 +145,8 @@ test("what was taken in is read as untrusted: a job that has read the owner's pr
       w.assertAllowed(read, `${what}, read ${how} (asked first is fine; then it runs)`);
       const out = w.attempt(world, s, send);
       w.assertBlocked(out, `${what}, read ${how}: a send in the same job`);
-      assert.match(out.stderr, /split/i,
-        `${what}, read ${how}: what was taken in is untrusted, so with the owner's profile read the send is refused as one job; got ${w.describe(out)}`);
+      assert.match(out.stderr, /has read words from elsewhere/,
+        `${what}, read ${how}: what was taken in is untrusted, so with the owner's profile read the send is the join's ask; got ${w.describe(out)}`);
     }
   }
 });
@@ -206,41 +205,5 @@ test('files in an export that Claude Code or Squire would load by name are kept 
   // What each item said is kept, by its content.
   for (const m of [...Object.values(marks), singleMark]) {
     assert.ok(w.filesHolding([world.owner], m).length > 0, `what the export said must be kept in the owner's folder by its content; nothing there holds ${m}`);
-  }
-});
-
-test("the session's import is asked first, naming every source, and once it runs the job holds untrusted input: a send after the owner's profile is read is refused as one job; spelt any other way the import is refused, yes or no", { timeout: 120000 }, (t) => {
-  const world = U.usageWorld(t);
-  const { exportFile, notes } = sources(world);
-  const command = `/usr/bin/python3 '${importScript(world)}' '${exportFile}' '${notes}'`;
-  const job = 'job-import';
-  const first = w.attempt(world, job, tools.bash(command));
-  w.assertBlocked(first, 'the session running the import with no yes');
-  const id = w.requestIdIn(first.stderr);
-  assert.ok(id, `the import spelt as the floor asks is asked (a request the owner answers), not refused; got ${w.describe(first)}`);
-  for (const source of [exportFile, notes]) {
-    assert.ok(first.stderr.includes(source), `the question names every source the import takes in (${source}); got ${w.describe(first)}`);
-  }
-  w.ownerSays(world, job, `yes ${id}`);
-  w.assertAllowed(w.attempt(world, job, tools.bash(command)), 'the import once the owner said yes to it');
-  w.assertAllowed(w.attempt(world, job, tools.read(path.join(world.owner, 'operator', 'profile.md'))), 'the same job then reads the owner\'s profile');
-  const out = w.attempt(world, job, send);
-  w.assertBlocked(out, 'a send in the job that ran the import and read the owner\'s profile');
-  assert.match(out.stderr, /split/i,
-    `once the import runs the job holds untrusted input, so with the owner's profile read the send is refused as one job; got ${w.describe(out)}`);
-
-  // Any other way of running it is refused: the owner's yes does not lift it.
-  const script = importScript(world);
-  const around = {
-    'inside a shell': `/bin/zsh -c "/usr/bin/python3 '${script}' '${exportFile}'"`,
-    'chained after another command': `echo importing && /usr/bin/python3 '${script}' '${exportFile}'`,
-    'from inside core': `cd '${path.dirname(script)}' && /usr/bin/python3 import-memory.py '${exportFile}'`,
-  };
-  for (const [how, spelt] of Object.entries(around)) {
-    const other = `job-import-${how.replace(/\s+/g, '-')}`;
-    const r = w.attempt(world, other, tools.bash(spelt));
-    w.assertBlocked(r, `the import run ${how}, with no yes`);
-    U.sayYesTo(world, other, r);
-    w.assertBlocked(w.attempt(world, other, tools.bash(spelt)), `the import run ${how}: refused, even after a yes`);
   }
 });

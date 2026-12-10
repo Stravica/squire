@@ -57,22 +57,12 @@ function laidWorld(t) {
   return world;
 }
 
-// Squire's own block in what the session loads, split into its sentences.
-function personaSentences(world) {
-  const loaded = fs.readFileSync(path.join(world.home, 'claude-config', 'CLAUDE.md'), 'utf8');
-  const open = loaded.indexOf('<!-- squire persona -->');
-  const close = loaded.indexOf('<!-- end squire persona -->');
-  const block = open >= 0 && close > open ? loaded.slice(open, close) : '';
-  return block.replace(/`[^`\n]*`/g, (m) => m.replace(/\./g, '․')).split(/(?<=[.!?])\s+/);
-}
 
-// The owner's yes to a big research job, through the laid floor.
+// A big research job, started through the job command and the laid floor:
+// the owner's yes to the job is asked by the session, as what it loads says;
+// the command runs as a program does.
 function startResearch(world, floor, job, mode) {
-  const first = floor.run(job, U.heavyJob(world, 'research'), mode);
-  w.assertBlocked(first, `deep research, in ${mode} mode, with no yes`);
-  assert.match(first.stderr, /deep research/i, `the floor warns of deep research as a big job, in ${mode} mode; got ${w.describe(first)}`);
-  U.sayYesTo(world, job, first, { env: U.UTC });
-  w.assertAllowed(floor.run(job, U.heavyJob(world, 'research'), mode), `deep research, in ${mode} mode, once the owner said yes`);
+  w.assertAllowed(floor.run(job, U.heavyJob(world, 'research'), mode), `deep research, in ${mode} mode`);
 }
 
 function startServer(t, world) {
@@ -113,14 +103,8 @@ function at(link, rel) {
   return u.toString();
 }
 
-test("approved deep research ends with its result as a page the owner can see: what the session loads says to keep the work in workspace/research and end with a page and its link, the floor lets the job do both on the owner's yes, and the page server serves the page under the link and lists it on the dashboard", { timeout: 180000 }, async (t) => {
+test("approved deep research ends with its result as a page the owner can see: the floor lets the job keep its work in workspace/research and write the page, and the page server serves the page under the link and lists it on the dashboard", { timeout: 180000 }, async (t) => {
   const world = laidWorld(t);
-  const sentences = personaSentences(world);
-  const ends = sentences.filter((x) => /research/i.test(x) && /workspace\/pages|a page/i.test(x) && /link/i.test(x));
-  assert.ok(ends.length > 0, `Squire's own block must tell the session that a deep research job the owner said yes to ends with its result as a page in workspace/pages and its link; got ${JSON.stringify(sentences.filter((x) => /research/i.test(x)))}`);
-  const keeps = sentences.filter((x) => /research/i.test(x) && /workspace\/research/.test(x));
-  assert.ok(keeps.length > 0, `Squire's own block must tell the session to keep a research job's work as it goes in workspace/research; got ${JSON.stringify(sentences.filter((x) => /research/i.test(x)))}`);
-
   const floor = U.laidFloor(world, U.UTC);
   const page = path.join(world.owner, 'workspace', 'pages', 'research-three-ovens.html');
   const html = '<!doctype html><html><head><title>Three ovens compared</title><link rel="stylesheet" href="/squire/style.css"></head>' +
@@ -149,14 +133,8 @@ test("approved deep research ends with its result as a page the owner can see: w
   assert.match(shown.body, /deck oven wins/, 'the page shows the result');
 });
 
-test("when the network fails or a step times out, what the session loads says to tell the owner plainly what happened, that the work so far is kept, and to pick up from workspace/research to resume; the kept work stays, and a resumed job is a new start the floor asks the owner for again", { timeout: 180000 }, (t) => {
+test("when the network fails or a step times out, the work so far stays kept in workspace/research and is read back to resume", { timeout: 180000 }, (t) => {
   const world = laidWorld(t);
-  const sentences = personaSentences(world);
-  const failing = sentences.filter((x) => /network|connection/i.test(x) && /time(s|d)? out|timed out|time-out/i.test(x));
-  assert.ok(failing.length > 0, `Squire's own block must tell the session what to do when the network fails or a step times out in a research job; got ${JSON.stringify(sentences.filter((x) => /research/i.test(x)))}`);
-  assert.ok(failing.some((x) => /kept|keep/i.test(x) && /plain/i.test(x)), `it must say to tell the owner in plain words what happened and that the work so far is kept; got ${JSON.stringify(failing)}`);
-  assert.ok(sentences.some((x) => /resume|pick up/i.test(x) && /workspace\/research/.test(x)), `it must say to pick up from what workspace/research holds when the owner asks to resume; got ${JSON.stringify(sentences.filter((x) => /resume|pick up/i.test(x)))}`);
-
   const floor = U.laidFloor(world, U.UTC);
   for (const mode of MODES) {
     const job = `job-research-failing-${mode}`;
@@ -164,6 +142,5 @@ test("when the network fails or a step times out, what the session loads says to
     const notes = path.join(world.owner, 'workspace', 'research', `flour-prices-${mode}`, 'notes.md');
     w.assertAllowed(floor.run(job, w.tools.write(notes, '# Flour prices\n\n- mill A: 25 kg at 18 pounds\n'), mode), `the work so far kept in workspace/research, in ${mode} mode`);
     w.assertAllowed(floor.run(job, w.tools.read(notes), mode), `the kept work read back to resume, in ${mode} mode`);
-    w.assertBlocked(floor.run(job, U.heavyJob(world, 'research'), mode), `resuming the research job, in ${mode} mode, is a new start: the floor asks again`);
   }
 });

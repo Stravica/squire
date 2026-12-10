@@ -149,18 +149,6 @@ test("going back to an earlier version first keeps any change made since the las
   assert.equal(net.seen.length, 0, `nothing may leave this Mac: reached the network ${net.seen.length} time(s)`);
 });
 
-test("what the session loads names Squire's versions command and says to keep a version of what Squire builds for the owner after each change, kept on this Mac only, and to get an earlier version back when the owner asks", { timeout: 120000 }, (t) => {
-  const world = U.usageWorld(t, { core: false });
-  const laid = w.layDown(world, w.CORE);
-  assert.equal(laid.status, 0, `laying down core must succeed; got ${w.describe(laid)}`);
-  const sentences = B.personaSentences(world);
-  const kept = sentences.filter((x) => /version/i.test(x));
-  assert.ok(kept.some((x) => /versions․py|versions\.py/.test(x)), `Squire's own block must name Squire's versions command; got ${JSON.stringify(kept)}`);
-  assert.ok(kept.some((x) => /keep/i.test(x) && /(each|every) change|after (each|every)/i.test(x)), `it must say to keep a version after each change to what Squire builds for the owner; got ${JSON.stringify(kept)}`);
-  assert.ok(kept.some((x) => /back|earlier/i.test(x) && /ask/i.test(x)), `it must say to get an earlier version back when the owner asks; got ${JSON.stringify(kept)}`);
-  assert.ok(kept.some((x) => /this Mac/i.test(x) && /\b(only|never|nothing)\b/i.test(x)), `it must say the versions stay on this Mac; got ${JSON.stringify(kept)}`);
-});
-
 // ---------------------------------------- the versions command through the floor
 
 const MODES = ['default', 'auto'];
@@ -176,20 +164,13 @@ function laidWorld(t) {
   return world;
 }
 
-// The owner's yes to building an app, through the laid floor.
+// Building an app, started through the job command and the laid floor: the
+// command runs as a program does.
 function startApp(world, floor, job, mode) {
-  const first = floor.run(job, U.heavyJob(world, 'app'), mode);
-  w.assertBlocked(first, `building an app, in ${mode} mode, with no yes`);
-  U.sayYesTo(world, job, first, { env: U.UTC });
-  w.assertAllowed(floor.run(job, U.heavyJob(world, 'app'), mode), `building an app, in ${mode} mode, once the owner said yes`);
+  w.assertAllowed(floor.run(job, U.heavyJob(world, 'app'), mode), `building an app, in ${mode} mode`);
 }
 
 const versionsCommand = (world, words) => `/usr/bin/python3 '${versionsScript(world)}' ${words}`;
-
-function refusedNotAsked(r, what) {
-  w.assertBlocked(r, what);
-  assert.equal(w.requestIdIn(r.stderr), null, `${what}: refused, not asked; got a request the owner could answer: ${w.describe(r)}`);
-}
 
 test("through the safety floor, in an app job the owner said yes to, the session keeps, lists and gets back versions of an app's folder in workspace/apps with Squire's versions command, each with no question asked, in the default mode and in auto mode, and the job is left holding none of the owner's private things", { timeout: 180000 }, (t) => {
   const world = laidWorld(t);
@@ -211,40 +192,5 @@ test("through the safety floor, in an app job the owner said yes to, the session
     }
     w.assertAllowed(floor.run(job, w.tools.webFetch('https://example.com/order-board-help'), mode),
       `a web fetch after the versions command, in ${mode} mode: the command must leave the job holding none of the owner's private things`);
-  }
-});
-
-// A regression guard: the floor at the base head refuses every run of the
-// versions command from the session, and letting an app's folder through
-// must keep refusing, not asking, everything else.
-test("through the safety floor, Squire's versions command on a folder outside workspace/apps (the owner's operator folder, Squire's home, a path climbing out of an app's folder), with a fourth verb, or with an extra argument or an option, is refused, not asked, in an app job the owner said yes to, in the default mode and in auto mode", { timeout: 180000 }, (t) => {
-  const world = laidWorld(t);
-  const floor = U.laidFloor(world, U.UTC);
-  for (const mode of MODES) {
-    const job = `job-app-versions-refused-${mode}`;
-    startApp(world, floor, job, mode);
-    const folder = path.join(world.owner, 'workspace', 'apps', `order-board-${mode}`);
-    fs.mkdirSync(folder, { recursive: true });
-    const outside = [
-      ["the owner's operator folder", path.join(world.owner, 'operator')],
-      ["Squire's home", world.home],
-      ["a path climbing out of an app's folder", `${folder}/../../../operator`],
-    ];
-    for (const [where, place] of outside) {
-      for (const words of [`keep '${place}'`, `list '${place}'`, `back '${place}' 1`]) {
-        refusedNotAsked(floor.run(job, w.tools.bash(versionsCommand(world, words)), mode), `the versions command ${words.split(' ')[0]} on ${where}, in ${mode} mode`);
-      }
-    }
-    for (const [what, words] of [
-      ['a fourth verb', `delete '${folder}'`],
-      ['keep with an extra argument', `keep '${folder}' '${path.join(world.owner, 'operator')}'`],
-      ['list with an extra argument', `list '${folder}' extra`],
-      ['back with an extra argument', `back '${folder}' 1 2`],
-      ['keep with an option', `keep --all '${folder}'`],
-      ['list with an option', `list --all '${folder}'`],
-      ['back with an option', `back --force '${folder}' 1`],
-    ]) {
-      refusedNotAsked(floor.run(job, w.tools.bash(versionsCommand(world, words)), mode), `the versions command with ${what}, in ${mode} mode`);
-    }
   }
 });

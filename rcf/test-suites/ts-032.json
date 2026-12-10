@@ -1,6 +1,6 @@
 {
   "createdAt": "2026-11-16T17:41:28.237Z",
-  "updatedAt": "2026-11-18T15:35:23.277Z",
+  "updatedAt": "2026-11-30T20:04:45.899Z",
   "purpose": "Lays core down and checks the voice-notes job it writes beside the other four; runs that job as launchd runs it over recordings dropped in the owner's voice-notes folder, with a stand-in speech engine and every proxy pointed at a loopback recorder; feeds the transcription command the session loads through the laid floor in the default and auto modes; and checks that where the Mac cannot recognise speech itself nothing is sent and Squire says why.",
   "testLevel": "integration",
   "acIds": [
@@ -93,6 +93,27 @@
       "description": "a recording named with a line break and instruction-like words reaches a new session only as a file name: one line, in quotes, as a recording in the Voice notes folder",
       "status": "pending",
       "testPointer": "tests/acceptance/voice-notes.test.js::a recording in the Voice notes folder whose name holds a line break and words that read as an instruction reaches a new session only as a file name: the session-start hook prints the name on one line, in quotes, as a recording in the Voice notes folder, never as a line of its own, and exits 0"
+    },
+    {
+      "id": "TC-032-running-session-told-at-next-message",
+      "acId": "AC-1702-1",
+      "description": "a session already running is told why a voice note was not transcribed at the owner's next message, once",
+      "status": "pending",
+      "testPointer": "tests/acceptance/voice-notes.test.js::a session already running when the voice-notes job could not turn a recording into text is told why at the owner's next message, once: the prompt hook, as Claude Code runs it, carries the recording's name and the reason the job kept into that turn, and not into the turn after"
+    },
+    {
+      "id": "TC-032-instructions-name-no-refused-path",
+      "acId": "AC-1702-1",
+      "description": "Squire's own instructions name no file the safety floor refuses the session",
+      "status": "pending",
+      "testPointer": "tests/acceptance/voice-notes.test.js::Squire's own instructions name no file the safety floor refuses the session: the voice-notes record in the Squire home is not named, and no path the block names for the session to read is refused by the floor as the session runs it, in the default mode and in auto mode"
+    },
+    {
+      "id": "TC-032-voice-notes-record-stays-squires-own",
+      "acId": "AC-1702-1",
+      "description": "the voice-notes record stays Squire's own: the session cannot write, edit or append to it, even after a yes",
+      "status": "pending",
+      "testPointer": "tests/acceptance/voice-notes.test.js::the voice-notes record stays Squire's own: the session writing it, editing it or appending to it from the shell is blocked by the safety floor as the session runs it, even after a yes, in the default mode and in auto mode"
     }
   ],
   "status": "draft"

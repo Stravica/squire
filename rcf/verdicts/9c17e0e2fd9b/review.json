@@ -1,0 +1,39 @@
+{
+  "verdictVersion": 1,
+  "stage": "review",
+  "head": "9c17e0e2fd9bb5553c69fcee8c1b006c78ee8d81",
+  "fbsIds": [
+    "FBS-014",
+    "FBS-002",
+    "FBS-003",
+    "FBS-004",
+    "FBS-013",
+    "FBS-015",
+    "FBS-001",
+    "FBS-008",
+    "FBS-009",
+    "FBS-011"
+  ],
+  "touchedAcIds": [
+    "AC-201-9",
+    "AC-201-10",
+    "AC-201-11",
+    "AC-201-12",
+    "AC-401-1",
+    "AC-201-3",
+    "AC-1401-3",
+    "AC-1401-8",
+    "AC-1901-2",
+    "AC-1901-16",
+    "AC-1901-17",
+    "AC-1901-18",
+    "AC-1901-7",
+    "AC-1702-1",
+    "AC-1801-1"
+  ],
+  "code": "MERGE",
+  "adequacy": "PASS",
+  "findings": [],
+  "recordedBy": "reviewer",
+  "recordedAt": "2026-12-01T05:42:05.993Z"
+}

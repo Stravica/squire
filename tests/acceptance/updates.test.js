@@ -189,8 +189,12 @@ test("after a signed update, the floor fix lays down the current kept release, n
   const { rw, release } = await appUpdated(t);
   const floorFile = path.join(R.installedCore(rw), 'hooks', 'config-change.py');
   fs.appendFileSync(floorFile, '# one line more\n');
-  const a = R.asked(rw, SESSION, R.fixRequest(rw, 'floor'), 'the floor fix');
-  R.owner(rw, SESSION, `yes ${a.id}`);
+  // The fix the owner asks for runs with no ask; its request keeps it wanted.
+  w.assertAllowed(w.attempt(rw.world, SESSION, w.tools.bash(R.fixRequest(rw, 'floor')), { env: R.env(rw), coreDir: R.installedCore(rw) }),
+    'the floor fix runs with no ask');
+  const wanted = w.runPython(rw.world, path.join(rw.home, 'core', 'tools', 'health.py'), ['--request', 'floor'],
+    { cwd: '/', env: R.env(rw), timeout: 60000 });
+  assert.equal(wanted.status, 0, `the request keeps the floor fix wanted; got ${w.describe(wanted)}`);
   R.tick(rw);
   assert.ok(fs.readFileSync(floorFile).equals(fs.readFileSync(path.join(release.core, 'hooks', 'config-change.py'))),
     'the floor fix must lay down the current kept release, the signed update, never the app\'s older core');
@@ -603,6 +607,49 @@ test('a signed release whose runner exits at once installs from Squire Update, i
   R.tick(rw);
   assert.ok(R.coreIs(rw, rw.appCore), 'a second run must never install the rolled-back release again');
   assert.deepEqual(R.newWakeUps(rw, before).filter((x) => x.includes(NEXT)), [], 'the rolled-back release stays out of the offer until a newer one is published');
+});
+
+// A newer release may add a line to its health check that the release
+// installed today does not know (updates-world.js addHealthLine): a notice
+// is not a failed check, so the update stays; a fault is, so it is rolled
+// back, as for any other failed check.
+test('an update to a newer release whose health check adds a notice line the installed release does not know installs from Squire Update, passes its check and is kept: no rollback, the new release is current and its check prints the line', LONG, async (t) => {
+  const rw = await healthyWorld(t);
+  const next = R.buildRelease(rw, { version: NEXT, shape: 'healthAddsNotice' });
+  stage(rw, next);
+  const { sent } = await R.installAtMac(rw, next);
+  assert.deepEqual(rolledBack(sent, NEXT, R.INSTALLED), [], `a notice line from the newer release's health check is not a failed check: ${NEXT} must not be rolled back; sent ${JSON.stringify(sent)}`);
+  assert.equal((R.currentRelease(rw) || {}).current, NEXT, `current-release.json must name ${NEXT}, kept; got ${JSON.stringify(R.currentRelease(rw))}`);
+  assert.ok(R.coreIs(rw, next.core), `${NEXT}'s core must be the one laid down, file for file`);
+  const h = R.health(rw);
+  assert.ok(h.stdout.split('\n').some((l) => l.trim() === R.ADDED_HEALTH_LINE), `the kept release's health check must print its added line; got ${w.describe(h)}`);
+});
+
+test('an update to a newer release whose health check adds a fault line the installed release does not know is rolled back by itself, as for any failed check: one wake-up names both versions and the previous version is current again', LONG, async (t) => {
+  const rw = await healthyWorld(t);
+  const bad = R.buildRelease(rw, { version: NEXT, shape: 'healthAddsFault' });
+  stage(rw, bad);
+  const { sent } = await R.installAtMac(rw, bad);
+  assert.equal(rolledBack(sent, NEXT, R.INSTALLED).length, 1, `one wake-up must say Squire rolled ${NEXT} back to ${R.INSTALLED}; sent ${JSON.stringify(sent)}`);
+  assert.ok(R.coreIs(rw, rw.appCore), 'the previous release\'s core must be laid down again, file for file');
+  assert.equal((R.currentRelease(rw) || {}).current, R.INSTALLED, 'current-release.json must name the previous release');
+});
+
+// A line the newer release's check prints in the classified mode with no
+// class, or with a class word other than notice or fault, is a line the
+// updater cannot place: by the world's contract (updates-world.js
+// addHealthLine) it counts as a fault, so the update is rolled back as for
+// any failed check, never kept on a line nobody classed.
+test('an update to a newer release whose health check, asked for classes, prints a line with no class, or with a class word other than notice or fault, is rolled back by itself, as for any failed check: one wake-up names both versions and the previous version is current again', LONG, async (t) => {
+  for (const shape of ['healthAddsUnclassed', 'healthAddsUnknownClass']) {
+    const rw = await healthyWorld(t);
+    const bad = R.buildRelease(rw, { version: NEXT, shape });
+    stage(rw, bad);
+    const { sent } = await R.installAtMac(rw, bad);
+    assert.equal(rolledBack(sent, NEXT, R.INSTALLED).length, 1, `${shape}: one wake-up must say Squire rolled ${NEXT} back to ${R.INSTALLED}; sent ${JSON.stringify(sent)}`);
+    assert.ok(R.coreIs(rw, rw.appCore), `${shape}: the previous release's core must be laid down again, file for file`);
+    assert.equal((R.currentRelease(rw) || {}).current, R.INSTALLED, `${shape}: current-release.json must name the previous release`);
+  }
 });
 
 test('when the check after a rollback fails too, a health line names both versions and a support ticket is offered', LONG, async (t) => {
@@ -1205,14 +1252,11 @@ test("a session run of the update tool to install a staged release is refused, n
 // it printed for that message, when it names the version and Squire Update.
 const noteIn = (r, version) => (r.stdout.includes(version) && r.stdout.includes('Squire Update') ? r.stdout : null);
 
-test("Squire's own note that a release is waiting comes with the owner's next message once, names the version and Squire Update and no command, path or terminal, never comes with a bare yes or no, and comes again only after seven days", LONG, async (t) => {
+test("Squire's own note that a release is waiting comes with the owner's next message once, names the version and Squire Update and no command, path or terminal, and comes again only after seven days", LONG, async (t) => {
   const rw = await healthyWorld(t);
   const release = R.buildRelease(rw, { version: NEXT });
   stage(rw, release);
   const session = `${SESSION}-note`;
-  for (const bare of ['yes', 'no']) {
-    assert.equal(noteIn(R.owner(rw, session, bare), NEXT), null, `a bare "${bare}" never carries the note, so it cannot be read as part of an answer`);
-  }
   const first = R.owner(rw, session, 'hello, how is the backup doing?');
   const note = noteIn(first, NEXT);
   assert.ok(note, `the owner's next message must carry Squire's own note naming ${NEXT} and Squire Update; the hook printed ${JSON.stringify(first.stdout)}`);
@@ -1375,8 +1419,12 @@ test("under a launchd that ends a stopped agent's process group, the known floor
   const rw = await modelWorld(t);
   const floorFile = path.join(R.installedCore(rw), 'hooks', 'config-change.py');
   fs.appendFileSync(floorFile, '# one line more\n');
-  const a = R.asked(rw, `${SESSION}-fix`, R.fixRequest(rw, 'floor'), 'the floor fix');
-  R.owner(rw, `${SESSION}-fix`, `yes ${a.id}`);
+  // The fix the owner asks for runs with no ask; its request keeps it wanted.
+  w.assertAllowed(w.attempt(rw.world, `${SESSION}-fix`, w.tools.bash(R.fixRequest(rw, 'floor')), { env: R.env(rw), coreDir: R.installedCore(rw) }),
+    'the floor fix runs with no ask');
+  const wanted = w.runPython(rw.world, path.join(rw.home, 'core', 'tools', 'health.py'), ['--request', 'floor'],
+    { cwd: '/', env: R.env(rw), timeout: 60000 });
+  assert.equal(wanted.status, 0, `the request keeps the floor fix wanted; got ${w.describe(wanted)}`);
   R.tick(rw);
   assert.ok(fs.readFileSync(floorFile).equals(fs.readFileSync(path.join(rw.appCore, 'hooks', 'config-change.py'))),
     'the scheduler\'s run must lay core down again from the release');

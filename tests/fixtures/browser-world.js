@@ -382,6 +382,25 @@ function laidWorld(t) {
   return world;
 }
 
+// The laid world as real set-up leaves it (squire-world.js asSetUpLaysIt): core
+// laid down, the owner's squire.json with no firstName, and no profile or
+// learning log yet, which the first conversation keeps. A case keeps the
+// owner's details in the profile the way the first conversation does. The
+// test site's details form (/order: Full name, Email address, Postal address,
+// Phone number, Card number, Message) is the page with a name field these
+// cases name.
+function laidWorldAsSetUpLaysIt(t) {
+  const world = U.usageWorld(t, { core: false });
+  const laid = w.layDown(world, w.CORE);
+  assert.equal(laid.status, 0, `laying down core must succeed; got ${w.describe(laid)}`);
+  U.writeSnapshot(world, {
+    fiveHour: { used: 30, resetsAt: U.onMinute(U.now() + 3 * 3600) },
+    sevenDay: { used: 40, resetsAt: U.onMinute(U.now() + 4 * U.DAY) },
+  });
+  w.asSetUpLaysIt(world);
+  return world;
+}
+
 // Squire's own block in what the session loads, split into its sentences.
 function personaSentences(world) {
   const loaded = fs.readFileSync(path.join(world.home, 'claude-config', 'CLAUDE.md'), 'utf8');
@@ -455,6 +474,7 @@ module.exports = {
   perform,
   callWithYes,
   laidWorld,
+  laidWorldAsSetUpLaysIt,
   personaSentences,
   browserProcesses,
   detailsHeldBeyond,

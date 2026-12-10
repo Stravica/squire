@@ -1,14 +1,10 @@
-"""Records the owner's yes or no, and adds Squire's own notes (a release is
-waiting; the weekly allowance; the upgrade advice; the handover note and the
-/clear prompt), run by Claude Code on every message the owner sends. Only
-the owner's own message answers a request.
-
-A message that is just "yes" or "no" answers the one request open in this
-job; with more than one open it answers none, and "yes <request>" or
-"no <request>" answers that request only. Anything else answers nothing.
-Any other message may carry the note (what this hook prints, Claude Code
-adds to the session's context for that turn as Squire's own hook, never as
-a message from anyone).
+"""Adds Squire's own notes (a release is waiting; the weekly allowance; the
+upgrade advice; the handover note and the /clear prompt; a voice note that
+was not transcribed), run by Claude Code on every message the owner sends.
+What this hook prints, Claude Code adds to the session's context for that
+turn as Squire's own hook, never as a message from anyone. The owner answers
+Squire's asks in Claude Code's own prompt, never by a message, so no message
+is read as a yes or a no.
 Always exits 0: the owner's message reaches Squire whatever happens here.
 """
 
@@ -21,45 +17,18 @@ import time
 CORE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 
-class OwnerAnswer:
-    PATTERN = re.compile(r'^(yes|no)(?:\s+([A-Za-z0-9][A-Za-z0-9-]*))?[.!]?$', re.IGNORECASE)
-
-    @classmethod
-    def handle(cls, raw):
-        sys.path.insert(0, os.path.join(CORE, 'lib'))
-        from squire import Config, Ledger, Record
-
-        event = json.loads(raw.decode('utf-8'))
-        if not isinstance(event, dict) or event.get('hook_event_name') != 'UserPromptSubmit':
-            return
-        prompt, session = event.get('prompt'), event.get('session_id')
-        if not isinstance(prompt, str) or not isinstance(session, str) or not session:
-            return
-        match = cls.PATTERN.match(prompt.strip())
-        if not match:
-            return
-        answer, named = match.group(1).lower(), match.group(2)
-        config = Config()
-        now = time.time()
-        answered = None
-        with Ledger(config.ledger_path) as ledger:
-            pending = ledger.open_requests(session, now, config.timeout)
-            if named:
-                pending = [r for r in pending if str(r.get('id')).lower() == named.lower()]
-            if len(pending) == 1:
-                ledger.append({'type': 'answer', 'request': pending[0]['id'], 'session': session, 'answer': answer, 'at': now})
-                answered = pending[0]['id']
-        if answered:
-            # Squire's record holds the owner's answer; a record that cannot
-            # be written leaves the answer standing in the ledger.
-            Record.add(config, [(session, f'answered {answer} {answered}', '', '', '')], now)
+def own(prompt):
+    """False for a wake-up (Squire's own background work) or a message that
+    starts with Squire's own note's opening words."""
+    start = prompt.lstrip()
+    return not (start.startswith(UsageNotes.WAKE_UP) or start.startswith(ReleaseNote.HEAD.rstrip()))
 
 
 class ReleaseNote:
     """Squire's own note that a release is waiting, in the notice's words
     (its version from the staged, signed manifest; Squire Update named; no
-    command, path or terminal): printed with an owner's message that is not
-    a bare yes or no, when a release is staged and the note has not been
+    command, path or terminal): printed with an owner's message, when a
+    release is staged and the note has not been
     added for that version in this job in the last 7 days. update.json
     records the last one under note ({version, session, at})."""
 
@@ -79,8 +48,6 @@ class ReleaseNote:
         prompt, session = event.get('prompt'), event.get('session_id')
         if not isinstance(prompt, str) or not isinstance(session, str) or not session:
             return
-        if OwnerAnswer.PATTERN.match(prompt.strip()):
-            return
         releases = Releases(Config().home)
         version = releases.staged()
         if not version:
@@ -99,7 +66,7 @@ class ReleaseNote:
 class UsageNotes:
     """Squire's own notes from the plan's usage and the conversation's
     length, each a line of its own starting with the release note's head,
-    added to an owner's message that is not a bare yes or no (never to a
+    added to an owner's message (never to a
     "Squire wake-up:" message, Squire's own background work):
 
     - the weekly line, when the weekly window is above 70% in a known usage
@@ -146,7 +113,7 @@ class UsageNotes:
         config, now = Config(), time.time()
         own = not prompt.lstrip().startswith(cls.WAKE_UP)
         messages = cls.count(config.home, now, own)
-        if not own or OwnerAnswer.PATTERN.match(prompt.strip()):
+        if not own:
             return
         usage = read_usage(config.home, now)
         notes = []
@@ -245,6 +212,33 @@ class UsageNotes:
         return cls.CLEAR.format(path=note) if Runtime.update(config.home, 'handover.json', change) else None
 
 
+class VoiceNoteNote:
+    """Squire's note naming each recording the voice-notes job could not turn
+    into text, with the reason it kept, that this conversation has not been
+    told of (squire.VoiceNoteReasons): at the owner's message after the job
+    kept it, once. A conversation that started after it was kept was told at
+    its start (session-start.py). Never on a wake-up or a message that starts
+    with Squire's own note's opening words."""
+
+    @classmethod
+    def handle(cls, raw):
+        sys.path.insert(0, os.path.join(CORE, 'lib'))
+        from squire import Config, VoiceNoteReasons
+
+        event = json.loads(raw.decode('utf-8'))
+        if not isinstance(event, dict) or event.get('hook_event_name') != 'UserPromptSubmit':
+            return
+        prompt, session = event.get('prompt'), event.get('session_id')
+        if not isinstance(prompt, str) or not isinstance(session, str) or not session or not own(prompt):
+            return
+        home = Config().home
+        found = VoiceNoteReasons.found(home)
+        if not found:
+            return
+        for line in VoiceNoteReasons.lines(VoiceNoteReasons.untold(home, session, found)):
+            print(line)
+
+
 class FirstConversationMark:
     """The guided first conversation's record (squire.FirstConversation),
     marked at each of the owner's own messages, never a "Squire wake-up:"
@@ -269,7 +263,7 @@ if __name__ == '__main__':
         raw = sys.stdin.buffer.read()
     except Exception:
         raw = b''
-    for handler in (OwnerAnswer, ReleaseNote, UsageNotes, FirstConversationMark):
+    for handler in (ReleaseNote, UsageNotes, VoiceNoteNote, FirstConversationMark):
         try:
             handler.handle(raw)
         except Exception:
